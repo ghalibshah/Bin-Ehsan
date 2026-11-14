@@ -16,6 +16,7 @@ import { IncomeBreakdownChart } from "@/components/income/IncomeBreakdownChart"
 import { IncomeList } from "@/components/income/IncomeList"
 import { AddIncomeModal } from "@/components/income/AddIncomeModal"
 import { IncomeTypeManager } from "@/components/income/IncomeTypeManager"
+import { ProfitOverviewCards } from "@/components/income/ProfitOverviewCards"
 import { ProfitDistributionCard } from "@/components/income/ProfitDistributionCard"
 import { ExpenseTrendChart } from "@/components/dashboard/ExpenseTrendChart"
 import { Button } from "@/components/ui/button"
@@ -228,6 +229,12 @@ export default function App() {
   const incomeSummary = getIncomeSummary(incomes)
   const incomeTrend = getIncomeTrendData(incomes)
   const incomeBreakdown = getIncomeTypeBreakdown(incomes)
+  const monthlyIncome = incomeSummary.totalCurrentMonth
+  const monthlyExpense = summary.totalCurrentMonth
+  const monthlyProfit = monthlyIncome - monthlyExpense
+  const totalIncome = incomes.reduce((sum, entry) => sum + entry.amount, 0)
+  const totalExpense = expenses.reduce((sum, entry) => sum + entry.amount, 0)
+  const totalProfit = totalIncome - totalExpense
 
   return (
     <div className="min-h-screen bg-background flex flex-col">
@@ -311,7 +318,13 @@ export default function App() {
                   />
                   <IncomeBreakdownChart data={incomeBreakdown} customTypes={customIncomeTypes} />
                 </div>
-                <ProfitDistributionCard />
+                <ProfitOverviewCards
+                  monthlyIncome={monthlyIncome}
+                  monthlyExpense={monthlyExpense}
+                  monthlyProfit={monthlyProfit}
+                  totalProfit={totalProfit}
+                />
+                <ProfitDistributionCard monthlyProfit={monthlyProfit} />
                 <IncomeTypeManager
                   customTypes={customIncomeTypes}
                   onAdd={handleAddIncomeType}
