@@ -20,40 +20,49 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { PAYMENT_METHODS, PaymentMethod } from "@/types/expense"
-import { CustomIncomeType, IncomeFormData, listIncomeTypes } from "@/types/income"
+import { errorMessage } from "@/lib/api"
+import { todayISO } from "@/lib/utils"
+import type { PaymentMethod } from "@/types/common"
+import type { IncomeInput, IncomeType } from "@/types/income"
 import { Loader2 } from "lucide-react"
 
 interface AddIncomeModalProps {
   open: boolean
   onOpenChange: (open: boolean) => void
-  customTypes: CustomIncomeType[]
-  onSubmit: (data: IncomeFormData) => Promise<void>
+  /** Income types that can be chosen (from the database). */
+  types: IncomeType[]
+  /** Payment methods that can be chosen (from the database). */
+  paymentMethods: PaymentMethod[]
+  onSubmit: (data: IncomeInput) => Promise<void>
 }
 
 interface FormErrors {
   amount?: string
   typeId?: string
   date?: string
-  paymentMethod?: string
+  paymentMethodId?: string
 }
 
-export function AddIncomeModal({ open, onOpenChange, customTypes, onSubmit }: AddIncomeModalProps) {
-  const types = listIncomeTypes(customTypes)
+const emptyForm = () => ({
+  amount: "",
+  typeId: "",
+  date: todayISO(),
+  paymentMethodId: "",
+  notes: "",
+})
+
+export function AddIncomeModal({ open, onOpenChange, types, paymentMethods, onSubmit }: AddIncomeModalProps) {
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [errors, setErrors] = useState<FormErrors>({})
-  const [formData, setFormData] = useState<IncomeFormData>({
-    amount: "",
-    typeId: types[0]?.id || "rental",
-    typeLabel: types[0]?.label || "Rental income",
-    date: new Date().toISOString().split("T")[0],
-    paymentMethod: "cash",
-    notes: "",
-  })
+  const [submitError, setSubmitError] = useState("")
+  const [formData, setFormData] = useState(emptyForm)
+
+  // The first payment method is preselected, as before.
+  const paymentMethodId = formData.paymentMethodId || paymentMethods[0]?.id || ""
 
   const validateForm = (): boolean => {
     const nextErrors: FormErrors = {}
-    if (!formData.amount || parseFloat(formData.amount) <= 0) {
+    if (!formData.amount || !(parseFloat(formData.amount) > 0)) {
       nextErrors.amount = "Enter a valid amount"
     }
     if (!formData.typeId) {
@@ -62,8 +71,8 @@ export function AddIncomeModal({ open, onOpenChange, customTypes, onSubmit }: Ad
     if (!formData.date) {
       nextErrors.date = "Select a date"
     }
-    if (!formData.paymentMethod) {
-      nextErrors.paymentMethod = "Select a payment method"
+    if (!paymentMethodId) {
+      nextErrors.paymentMethodId = "Select a payment method"
     }
     setErrors(nextErrors)
     return Object.keys(nextErrors).length === 0
@@ -74,21 +83,21 @@ export function AddIncomeModal({ open, onOpenChange, customTypes, onSubmit }: Ad
     if (!validateForm()) return
 
     setIsSubmitting(true)
+    setSubmitError("")
     try {
-      await onSubmit(formData)
-      const resetType = types[0]
-      setFormData({
-        amount: "",
-        typeId: resetType?.id || "rental",
-        typeLabel: resetType?.label || "Rental income",
-        date: new Date().toISOString().split("T")[0],
-        paymentMethod: "cash",
-        notes: "",
+      await onSubmit({
+        amount: parseFloat(formData.amount),
+        typeId: formData.typeId,
+        date: formData.date,
+        paymentMethodId,
+        notes: formData.notes.trim() || null,
       })
+      setFormData(emptyForm())
       setErrors({})
       onOpenChange(false)
     } catch (error) {
-      console.error("Error submitting income:", error)
+      // Keep the form open with what was typed so it can be corrected or retried.
+      setSubmitError(errorMessage(error))
     } finally {
       setIsSubmitting(false)
     }
@@ -100,7 +109,8 @@ export function AddIncomeModal({ open, onOpenChange, customTypes, onSubmit }: Ad
         <DialogHeader className="pb-4">
           <DialogTitle className="text-xl font-semibold">Add income</DialogTitle>
           <DialogDescription className="text-sm text-muted-foreground">
-            Record money received for this building. Amounts are entered as-is.
+            Record money received for this building. Rent is recorded on the Rental page and
+            appears here automatically.
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={handleSubmit} className="space-y-5 py-2">
@@ -131,12 +141,7 @@ export function AddIncomeModal({ open, onOpenChange, customTypes, onSubmit }: Ad
             <Select
               value={formData.typeId}
               onValueChange={(value) => {
-                const selected = types.find((type) => type.id === value)
-                setFormData((prev) => ({
-                  ...prev,
-                  typeId: value,
-                  typeLabel: selected?.label || prev.typeLabel,
-                }))
+                setFormData((prev) => ({ ...prev, typeId: value }))
                 if (errors.typeId) setErrors((prev) => ({ ...prev, typeId: undefined }))
               }}
             >
@@ -171,25 +176,28 @@ export function AddIncomeModal({ open, onOpenChange, customTypes, onSubmit }: Ad
           </div>
 
           <div className="space-y-2">
-            <Label error={!!errors.paymentMethod}>Payment method</Label>
+            <Label error={!!errors.paymentMethodId}>Payment method</Label>
             <Select
-              value={formData.paymentMethod}
-              onValueChange={(value: PaymentMethod) => {
-                setFormData((prev) => ({ ...prev, paymentMethod: value }))
-                if (errors.paymentMethod) setErrors((prev) => ({ ...prev, paymentMethod: undefined }))
+              value={paymentMethodId}
+              onValueChange={(value) => {
+                setFormData((prev) => ({ ...prev, paymentMethodId: value }))
+                if (errors.paymentMethodId) setErrors((prev) => ({ ...prev, paymentMethodId: undefined }))
               }}
             >
               <SelectTrigger className="h-11">
                 <SelectValue placeholder="Select payment method" />
               </SelectTrigger>
               <SelectContent>
-                {PAYMENT_METHODS.map((method) => (
+                {paymentMethods.map((method) => (
                   <SelectItem key={method.id} value={method.id}>
                     {method.label}
                   </SelectItem>
                 ))}
               </SelectContent>
             </Select>
+            {errors.paymentMethodId && (
+              <p className="text-xs text-destructive">{errors.paymentMethodId}</p>
+            )}
           </div>
 
           <div className="space-y-2">
@@ -200,8 +208,15 @@ export function AddIncomeModal({ open, onOpenChange, customTypes, onSubmit }: Ad
               value={formData.notes}
               onChange={(event) => setFormData((prev) => ({ ...prev, notes: event.target.value }))}
               rows={3}
+              maxLength={1000}
             />
           </div>
+
+          {submitError && (
+            <p role="alert" className="text-sm text-destructive">
+              {submitError}
+            </p>
+          )}
 
           <DialogFooter className="gap-3 pt-2">
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={isSubmitting}>

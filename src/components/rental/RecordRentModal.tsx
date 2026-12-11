@@ -20,63 +20,77 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { FlatWithRent, RentStatus, RENT_STATUS_CONFIG } from "@/types/rental"
+import { errorMessage } from "@/lib/api"
+import type { PaymentMethod } from "@/types/common"
+import { Flat, RentPaymentInput, RentStatus, RENT_STATUS_CONFIG, RENT_STATUSES } from "@/types/rental"
 import { formatCurrency } from "@/lib/utils"
-import { Loader2, Home } from "lucide-react"
+import { Loader2 } from "lucide-react"
 
 interface RecordRentModalProps {
   open: boolean
   onOpenChange: (open: boolean) => void
-  flat: FlatWithRent
-  onSubmit: (data: { 
-    flatId: string
-    amount: number
-    status: RentStatus
-    month: string
-    notes?: string 
-  }) => Promise<void>
+  flat: Flat
+  /** Payment methods that can be chosen (from the database). */
+  paymentMethods: PaymentMethod[]
+  onSubmit: (flatId: string, month: string, input: RentPaymentInput) => Promise<void>
 }
 
-export function RecordRentModal({ open, onOpenChange, flat, onSubmit }: RecordRentModalProps) {
+export function RecordRentModal({ open, onOpenChange, flat, paymentMethods, onSubmit }: RecordRentModalProps) {
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const [submitError, setSubmitError] = useState("")
   const now = new Date()
   const currentMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
-  
-  const [formData, setFormData] = useState({
+
+  const emptyForm = () => ({
     amount: flat.monthlyRent.toString(),
     status: 'paid' as RentStatus,
     month: currentMonth,
+    paymentMethodId: '',
     notes: '',
   })
+  
+  const [formData, setFormData] = useState(emptyForm)
+
+  const received = formData.status === 'paid' || formData.status === 'partial'
+  // The first payment method is preselected.
+  const paymentMethodId = formData.paymentMethodId || paymentMethods[0]?.id || ''
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+
+    const amount = received ? parseFloat(formData.amount) || 0 : 0
+
+    if (received && amount <= 0) {
+      setSubmitError("Enter the amount received")
+      return
+    }
+    if (received && !paymentMethodId) {
+      setSubmitError("Choose a payment method")
+      return
+    }
     
     setIsSubmitting(true)
+    setSubmitError("")
     try {
-      await onSubmit({
-        flatId: flat.id,
-        amount: parseFloat(formData.amount) || 0,
+      await onSubmit(flat.id, formData.month, {
         status: formData.status,
-        month: formData.month,
-        notes: formData.notes || undefined,
+        amount,
+        paymentMethodId: received ? paymentMethodId : null,
+        notes: formData.notes.trim() || null,
       })
       onOpenChange(false)
       // Reset form
-      setFormData({
-        amount: flat.monthlyRent.toString(),
-        status: 'paid',
-        month: currentMonth,
-        notes: '',
-      })
+      setFormData(emptyForm())
     } catch (error) {
-      console.error("Error recording payment:", error)
+      // Keep the form open with what was typed so it can be corrected or retried.
+      setSubmitError(errorMessage(error))
     } finally {
       setIsSubmitting(false)
     }
   }
 
   const handleStatusChange = (status: RentStatus) => {
+    setSubmitError("")
     setFormData(prev => ({
       ...prev,
       status,
@@ -96,7 +110,7 @@ export function RecordRentModal({ open, onOpenChange, flat, onSubmit }: RecordRe
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[440px]">
+      <DialogContent className="sm:max-w-[440px] max-h-[95vh] overflow-y-auto">
         <DialogHeader className="pb-4">
           <DialogTitle className="text-lg font-semibold flex items-center gap-2">
             <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary/10 text-primary font-bold text-sm">
@@ -106,7 +120,8 @@ export function RecordRentModal({ open, onOpenChange, flat, onSubmit }: RecordRe
           </DialogTitle>
           <DialogDescription className="text-sm">
             Record rent payment for Flat {flat.flatNumber}
-            {flat.tenantName && ` (${flat.tenantName})`}
+            {flat.tenantName && ` (${flat.tenantName})`}. Money received is added to
+            Income automatically.
           </DialogDescription>
         </DialogHeader>
 
@@ -149,7 +164,7 @@ export function RecordRentModal({ open, onOpenChange, flat, onSubmit }: RecordRe
           <div className="space-y-2">
             <Label className="text-sm font-medium">Payment Status *</Label>
             <div className="grid grid-cols-2 gap-2">
-              {(Object.keys(RENT_STATUS_CONFIG) as RentStatus[]).map((status) => {
+              {RENT_STATUSES.map((status) => {
                 const config = RENT_STATUS_CONFIG[status]
                 const isSelected = formData.status === status
                 return (
@@ -170,29 +185,61 @@ export function RecordRentModal({ open, onOpenChange, flat, onSubmit }: RecordRe
             </div>
           </div>
 
-          {/* Amount */}
-          <div className="space-y-2">
-            <Label className="text-sm font-medium">
-              Amount Received (PKR) *
-            </Label>
-            <div className="relative">
-              <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm text-muted-foreground">
-                PKR
-              </span>
-              <Input
-                type="number"
-                value={formData.amount}
-                onChange={(e) => setFormData(prev => ({ ...prev, amount: e.target.value }))}
-                className="pl-12 h-10"
-                placeholder="0"
-              />
-            </div>
-            {formData.status === 'partial' && (
-              <p className="text-xs text-muted-foreground">
-                Remaining: {formatCurrency(flat.monthlyRent - (parseFloat(formData.amount) || 0))}
-              </p>
-            )}
-          </div>
+          {received && (
+            <>
+              {/* Amount */}
+              <div className="space-y-2">
+                <Label className="text-sm font-medium">
+                  Amount Received (PKR) *
+                </Label>
+                <div className="relative">
+                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm text-muted-foreground">
+                    PKR
+                  </span>
+                  <Input
+                    type="number"
+                    min={0}
+                    step="any"
+                    value={formData.amount}
+                    onChange={(e) => {
+                      setSubmitError("")
+                      setFormData(prev => ({ ...prev, amount: e.target.value }))
+                    }}
+                    className="pl-12 h-10"
+                    placeholder="0"
+                  />
+                </div>
+                {formData.status === 'partial' && (
+                  <p className="text-xs text-muted-foreground">
+                    Remaining: {formatCurrency(Math.max(0, flat.monthlyRent - (parseFloat(formData.amount) || 0)))}
+                  </p>
+                )}
+              </div>
+
+              {/* Payment Method */}
+              <div className="space-y-2">
+                <Label className="text-sm font-medium">Payment Method *</Label>
+                <Select
+                  value={paymentMethodId}
+                  onValueChange={(value) => {
+                    setSubmitError("")
+                    setFormData(prev => ({ ...prev, paymentMethodId: value }))
+                  }}
+                >
+                  <SelectTrigger className="h-10">
+                    <SelectValue placeholder="Select payment method" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {paymentMethods.map((method) => (
+                      <SelectItem key={method.id} value={method.id}>
+                        {method.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            </>
+          )}
 
           {/* Notes */}
           <div className="space-y-2">
@@ -203,8 +250,15 @@ export function RecordRentModal({ open, onOpenChange, flat, onSubmit }: RecordRe
               onChange={(e) => setFormData(prev => ({ ...prev, notes: e.target.value }))}
               rows={2}
               className="text-sm"
+              maxLength={1000}
             />
           </div>
+
+          {submitError && (
+            <p role="alert" className="text-sm text-destructive">
+              {submitError}
+            </p>
+          )}
 
           <DialogFooter className="gap-2 pt-4">
             <Button
@@ -231,4 +285,3 @@ export function RecordRentModal({ open, onOpenChange, flat, onSubmit }: RecordRe
     </Dialog>
   )
 }
-

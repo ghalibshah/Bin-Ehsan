@@ -12,30 +12,36 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { EXPENSE_CATEGORIES, ExpenseCategory } from "@/types/expense"
-import { CustomIncomeType } from "@/types/income"
+import { errorMessage } from "@/lib/api"
+import type { ExpenseType } from "@/types/expense"
+import type { IncomeType } from "@/types/income"
 import { IncomeTypeManager } from "@/components/income/IncomeTypeManager"
-import { Flat, FLAT_TYPES } from "@/types/rental"
-import { Plus, Trash2, Receipt, Home, Wallet, AlertCircle, Edit2, Check, X } from "lucide-react"
+import type { Flat, FlatInput, FlatType } from "@/types/rental"
+import { Plus, Trash2, Receipt, Home, Wallet, AlertCircle, Edit2, Check, X, Loader2 } from "lucide-react"
 import { formatCurrency } from "@/lib/utils"
 
 interface SettingsPageProps {
-  buildingId: string
-  buildingName: string
   flats: Flat[]
-  customIncomeTypes: CustomIncomeType[]
-  onAddIncomeType: (label: string) => void
-  onRemoveIncomeType: (typeId: string) => void
-  onAddFlat: (flat: Omit<Flat, 'id'>) => void
-  onRemoveFlat: (flatId: string) => void
-  onEditFlat: (flatId: string, updates: Partial<Flat>) => void
-  onAddExpenseType?: (type: ExpenseCategory) => void
+  /** Flat types that can be chosen (from the database). */
+  flatTypes: FlatType[]
+  expenseTypes: ExpenseType[]
+  incomeTypes: IncomeType[]
+  onAddExpenseType: (label: string) => Promise<void>
+  onRemoveExpenseType: (typeId: string) => Promise<void>
+  onAddIncomeType: (label: string) => Promise<void>
+  onRemoveIncomeType: (typeId: string) => Promise<void>
+  onAddFlat: (flat: FlatInput) => Promise<void>
+  onRemoveFlat: (flatId: string) => Promise<void>
+  onEditFlat: (flatId: string, updates: FlatInput) => Promise<void>
 }
 
 export function SettingsPage({ 
-  buildingId, 
   flats,
-  customIncomeTypes,
+  flatTypes,
+  expenseTypes,
+  incomeTypes,
+  onAddExpenseType,
+  onRemoveExpenseType,
   onAddIncomeType,
   onRemoveIncomeType,
   onAddFlat, 
@@ -79,76 +85,108 @@ export function SettingsPage({
 
       {activeTab === 'flats' ? (
         <FlatsManagement 
-          buildingId={buildingId}
           flats={flats} 
+          flatTypes={flatTypes}
           onAddFlat={onAddFlat} 
           onRemoveFlat={onRemoveFlat}
           onEditFlat={onEditFlat}
         />
       ) : activeTab === 'income' ? (
         <IncomeTypeManager
-          customTypes={customIncomeTypes}
+          types={incomeTypes}
           onAdd={onAddIncomeType}
           onRemove={onRemoveIncomeType}
         />
       ) : (
-        <ExpenseTypesManagement />
+        <ExpenseTypesManagement
+          types={expenseTypes}
+          onAdd={onAddExpenseType}
+          onRemove={onRemoveExpenseType}
+        />
       )}
     </div>
   )
 }
 
 interface FlatsManagementProps {
-  buildingId: string
   flats: Flat[]
-  onAddFlat: (flat: Omit<Flat, 'id'>) => void
-  onRemoveFlat: (flatId: string) => void
-  onEditFlat: (flatId: string, updates: Partial<Flat>) => void
+  flatTypes: FlatType[]
+  onAddFlat: (flat: FlatInput) => Promise<void>
+  onRemoveFlat: (flatId: string) => Promise<void>
+  onEditFlat: (flatId: string, updates: FlatInput) => Promise<void>
 }
 
-function FlatsManagement({ buildingId, flats, onAddFlat, onRemoveFlat, onEditFlat }: FlatsManagementProps) {
+interface FlatForm {
+  flatNumber: string
+  floor: number
+  flatTypeId: string
+  monthlyRent: number
+  tenantName: string
+  tenantPhone: string
+}
+
+const toFlatInput = (form: FlatForm): FlatInput => ({
+  flatNumber: form.flatNumber.trim(),
+  floor: form.floor,
+  flatTypeId: form.flatTypeId,
+  monthlyRent: form.monthlyRent,
+  // A flat with a tenant name counts as occupied.
+  tenantName: form.tenantName.trim() || null,
+  tenantPhone: form.tenantPhone.trim() || null,
+})
+
+function FlatsManagement({ flats, flatTypes, onAddFlat, onRemoveFlat, onEditFlat }: FlatsManagementProps) {
   const [showAddForm, setShowAddForm] = useState(false)
   const [editingFlatId, setEditingFlatId] = useState<string | null>(null)
-  const [editData, setEditData] = useState<Partial<Flat>>({})
-  const [newFlat, setNewFlat] = useState({
+  const [editData, setEditData] = useState<FlatForm | null>(null)
+  const [isBusy, setIsBusy] = useState(false)
+  const [addError, setAddError] = useState("")
+  const [listError, setListError] = useState("")
+
+  const emptyFlat = (): FlatForm => ({
     flatNumber: '',
     floor: 1,
-    type: '2bed' as Flat['type'],
+    flatTypeId: '',
     monthlyRent: 50000,
     tenantName: '',
     tenantPhone: '',
   })
+  const [newFlat, setNewFlat] = useState<FlatForm>(emptyFlat)
 
-  const handleAddFlat = () => {
-    if (!newFlat.flatNumber) return
-    
-    onAddFlat({
-      flatNumber: newFlat.flatNumber,
-      floor: newFlat.floor,
-      type: newFlat.type,
-      monthlyRent: newFlat.monthlyRent,
-      tenantName: newFlat.tenantName || null,
-      tenantPhone: newFlat.tenantPhone || null,
-      isOccupied: !!newFlat.tenantName,
-    })
-    
-    setNewFlat({
-      flatNumber: '',
-      floor: 1,
-      type: '2bed',
-      monthlyRent: 50000,
-      tenantName: '',
-      tenantPhone: '',
-    })
-    setShowAddForm(false)
+  // The first flat type is preselected.
+  const newFlatTypeId = newFlat.flatTypeId || flatTypes[0]?.id || ''
+
+  const handleAddFlat = async () => {
+    if (isBusy) return
+    if (!newFlat.flatNumber.trim()) {
+      setAddError("Enter a flat number")
+      return
+    }
+    if (!newFlatTypeId) {
+      setAddError("Choose a flat type")
+      return
+    }
+
+    setIsBusy(true)
+    setAddError("")
+    try {
+      await onAddFlat(toFlatInput({ ...newFlat, flatTypeId: newFlatTypeId }))
+      setNewFlat(emptyFlat())
+      setShowAddForm(false)
+    } catch (error) {
+      setAddError(errorMessage(error))
+    } finally {
+      setIsBusy(false)
+    }
   }
 
   const startEditing = (flat: Flat) => {
+    setListError("")
     setEditingFlatId(flat.id)
     setEditData({
       flatNumber: flat.flatNumber,
       floor: flat.floor,
-      type: flat.type,
+      flatTypeId: flat.flatType.id,
       monthlyRent: flat.monthlyRent,
       tenantName: flat.tenantName || '',
       tenantPhone: flat.tenantPhone || '',
@@ -157,18 +195,46 @@ function FlatsManagement({ buildingId, flats, onAddFlat, onRemoveFlat, onEditFla
 
   const cancelEditing = () => {
     setEditingFlatId(null)
-    setEditData({})
+    setEditData(null)
+    setListError("")
   }
 
-  const saveEditing = (flatId: string) => {
-    onEditFlat(flatId, {
-      ...editData,
-      tenantName: editData.tenantName || null,
-      tenantPhone: editData.tenantPhone || null,
-      isOccupied: !!editData.tenantName,
-    })
-    setEditingFlatId(null)
-    setEditData({})
+  const saveEditing = async (flatId: string) => {
+    if (isBusy || !editData) return
+    if (!editData.flatNumber.trim()) {
+      setListError("Enter a flat number")
+      return
+    }
+
+    setIsBusy(true)
+    setListError("")
+    try {
+      await onEditFlat(flatId, toFlatInput(editData))
+      setEditingFlatId(null)
+      setEditData(null)
+    } catch (error) {
+      setListError(errorMessage(error))
+    } finally {
+      setIsBusy(false)
+    }
+  }
+
+  const handleRemoveFlat = async (flat: Flat) => {
+    if (isBusy) return
+    const confirmed = window.confirm(
+      `Remove Flat ${flat.flatNumber}? It will no longer be listed. Its rent history and income entries are kept.`
+    )
+    if (!confirmed) return
+
+    setIsBusy(true)
+    setListError("")
+    try {
+      await onRemoveFlat(flat.id)
+    } catch (error) {
+      setListError(errorMessage(error))
+    } finally {
+      setIsBusy(false)
+    }
   }
 
   return (
@@ -177,7 +243,10 @@ function FlatsManagement({ buildingId, flats, onAddFlat, onRemoveFlat, onEditFla
       <div className="flex justify-end">
         <Button 
           size="sm" 
-          onClick={() => setShowAddForm(!showAddForm)}
+          onClick={() => {
+            setAddError("")
+            setShowAddForm(!showAddForm)
+          }}
           className="h-8 text-xs"
         >
           <Plus className="h-3.5 w-3.5 mr-1.5" />
@@ -201,29 +270,30 @@ function FlatsManagement({ buildingId, flats, onAddFlat, onRemoveFlat, onEditFla
                   value={newFlat.flatNumber}
                   onChange={(e) => setNewFlat({ ...newFlat, flatNumber: e.target.value })}
                   className="h-9 text-sm"
+                  maxLength={20}
                 />
               </div>
               <div className="space-y-1.5">
                 <Label className="text-xs">Floor</Label>
                 <Input
                   type="number"
-                  min={1}
+                  min={0}
                   value={newFlat.floor}
-                  onChange={(e) => setNewFlat({ ...newFlat, floor: parseInt(e.target.value) || 1 })}
+                  onChange={(e) => setNewFlat({ ...newFlat, floor: parseInt(e.target.value) || 0 })}
                   className="h-9 text-sm"
                 />
               </div>
               <div className="space-y-1.5">
                 <Label className="text-xs">Type</Label>
                 <Select
-                  value={newFlat.type}
-                  onValueChange={(value: Flat['type']) => setNewFlat({ ...newFlat, type: value })}
+                  value={newFlatTypeId}
+                  onValueChange={(value) => setNewFlat({ ...newFlat, flatTypeId: value })}
                 >
                   <SelectTrigger className="h-9 text-sm">
-                    <SelectValue />
+                    <SelectValue placeholder="Select type" />
                   </SelectTrigger>
                   <SelectContent>
-                    {FLAT_TYPES.map((type) => (
+                    {flatTypes.map((type) => (
                       <SelectItem key={type.id} value={type.id} className="text-sm">
                         {type.label}
                       </SelectItem>
@@ -235,8 +305,9 @@ function FlatsManagement({ buildingId, flats, onAddFlat, onRemoveFlat, onEditFla
                 <Label className="text-xs">Monthly Rent (PKR)</Label>
                 <Input
                   type="number"
+                  min={0}
                   value={newFlat.monthlyRent}
-                  onChange={(e) => setNewFlat({ ...newFlat, monthlyRent: parseInt(e.target.value) || 0 })}
+                  onChange={(e) => setNewFlat({ ...newFlat, monthlyRent: parseFloat(e.target.value) || 0 })}
                   className="h-9 text-sm"
                 />
               </div>
@@ -247,6 +318,7 @@ function FlatsManagement({ buildingId, flats, onAddFlat, onRemoveFlat, onEditFla
                   value={newFlat.tenantName}
                   onChange={(e) => setNewFlat({ ...newFlat, tenantName: e.target.value })}
                   className="h-9 text-sm"
+                  maxLength={120}
                 />
               </div>
               <div className="space-y-1.5">
@@ -256,14 +328,23 @@ function FlatsManagement({ buildingId, flats, onAddFlat, onRemoveFlat, onEditFla
                   value={newFlat.tenantPhone}
                   onChange={(e) => setNewFlat({ ...newFlat, tenantPhone: e.target.value })}
                   className="h-9 text-sm"
+                  maxLength={30}
                 />
               </div>
             </div>
+            {addError && <p role="alert" className="text-xs text-destructive mt-3">{addError}</p>}
             <div className="flex justify-end gap-2 mt-4">
-              <Button variant="outline" size="sm" onClick={() => setShowAddForm(false)} className="h-8 text-xs">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setShowAddForm(false)}
+                className="h-8 text-xs"
+                disabled={isBusy}
+              >
                 Cancel
               </Button>
-              <Button size="sm" onClick={handleAddFlat} className="h-8 text-xs">
+              <Button size="sm" onClick={handleAddFlat} className="h-8 text-xs" disabled={isBusy}>
+                {isBusy && <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />}
                 Add Flat
               </Button>
             </div>
@@ -283,6 +364,7 @@ function FlatsManagement({ buildingId, flats, onAddFlat, onRemoveFlat, onEditFla
           </CardTitle>
         </CardHeader>
         <CardContent className="px-4 pb-4">
+          {listError && <p role="alert" className="text-xs text-destructive mb-3">{listError}</p>}
           {flats.length === 0 ? (
             <div className="text-center py-8 text-muted-foreground">
               <Home className="h-8 w-8 mx-auto mb-2 opacity-50" />
@@ -292,39 +374,44 @@ function FlatsManagement({ buildingId, flats, onAddFlat, onRemoveFlat, onEditFla
             <div className="space-y-2">
               {flats.map((flat) => (
                 <div key={flat.id}>
-                  {editingFlatId === flat.id ? (
+                  {editingFlatId === flat.id && editData ? (
                     // Edit Mode
                     <div className="p-3 rounded-lg border border-primary bg-primary/5">
                       <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3 mb-3">
                         <div className="space-y-1">
                           <Label className="text-[10px] text-muted-foreground">Flat #</Label>
                           <Input
-                            value={editData.flatNumber || ''}
+                            value={editData.flatNumber}
                             onChange={(e) => setEditData({ ...editData, flatNumber: e.target.value })}
                             className="h-8 text-xs"
+                            maxLength={20}
                           />
                         </div>
                         <div className="space-y-1">
                           <Label className="text-[10px] text-muted-foreground">Floor</Label>
                           <Input
                             type="number"
-                            min={1}
-                            value={editData.floor || 1}
-                            onChange={(e) => setEditData({ ...editData, floor: parseInt(e.target.value) || 1 })}
+                            min={0}
+                            value={editData.floor}
+                            onChange={(e) => setEditData({ ...editData, floor: parseInt(e.target.value) || 0 })}
                             className="h-8 text-xs"
                           />
                         </div>
                         <div className="space-y-1">
                           <Label className="text-[10px] text-muted-foreground">Type</Label>
                           <Select
-                            value={editData.type || '2bed'}
-                            onValueChange={(value: Flat['type']) => setEditData({ ...editData, type: value })}
+                            value={editData.flatTypeId}
+                            onValueChange={(value) => setEditData({ ...editData, flatTypeId: value })}
                           >
                             <SelectTrigger className="h-8 text-xs">
                               <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
-                              {FLAT_TYPES.map((type) => (
+                              {/* The flat's current type stays selectable even if it is no longer offered. */}
+                              {(flatTypes.some((type) => type.id === flat.flatType.id)
+                                ? flatTypes
+                                : [...flatTypes, flat.flatType]
+                              ).map((type) => (
                                 <SelectItem key={type.id} value={type.id} className="text-xs">
                                   {type.label}
                                 </SelectItem>
@@ -336,37 +423,44 @@ function FlatsManagement({ buildingId, flats, onAddFlat, onRemoveFlat, onEditFla
                           <Label className="text-[10px] text-muted-foreground">Rent (PKR)</Label>
                           <Input
                             type="number"
-                            value={editData.monthlyRent || 0}
-                            onChange={(e) => setEditData({ ...editData, monthlyRent: parseInt(e.target.value) || 0 })}
+                            min={0}
+                            value={editData.monthlyRent}
+                            onChange={(e) => setEditData({ ...editData, monthlyRent: parseFloat(e.target.value) || 0 })}
                             className="h-8 text-xs"
                           />
                         </div>
                         <div className="space-y-1">
                           <Label className="text-[10px] text-muted-foreground">Tenant</Label>
                           <Input
-                            value={editData.tenantName || ''}
+                            value={editData.tenantName}
                             onChange={(e) => setEditData({ ...editData, tenantName: e.target.value })}
                             placeholder="Optional"
                             className="h-8 text-xs"
+                            maxLength={120}
                           />
                         </div>
                         <div className="space-y-1">
                           <Label className="text-[10px] text-muted-foreground">Phone</Label>
                           <Input
-                            value={editData.tenantPhone || ''}
+                            value={editData.tenantPhone}
                             onChange={(e) => setEditData({ ...editData, tenantPhone: e.target.value })}
                             placeholder="Optional"
                             className="h-8 text-xs"
+                            maxLength={30}
                           />
                         </div>
                       </div>
                       <div className="flex justify-end gap-2">
-                        <Button variant="outline" size="sm" onClick={cancelEditing} className="h-7 text-xs">
+                        <Button variant="outline" size="sm" onClick={cancelEditing} className="h-7 text-xs" disabled={isBusy}>
                           <X className="h-3 w-3 mr-1" />
                           Cancel
                         </Button>
-                        <Button size="sm" onClick={() => saveEditing(flat.id)} className="h-7 text-xs">
-                          <Check className="h-3 w-3 mr-1" />
+                        <Button size="sm" onClick={() => saveEditing(flat.id)} className="h-7 text-xs" disabled={isBusy}>
+                          {isBusy ? (
+                            <Loader2 className="h-3 w-3 mr-1 animate-spin" />
+                          ) : (
+                            <Check className="h-3 w-3 mr-1" />
+                          )}
                           Save
                         </Button>
                       </div>
@@ -381,7 +475,7 @@ function FlatsManagement({ buildingId, flats, onAddFlat, onRemoveFlat, onEditFla
                         <div>
                           <p className="text-sm font-medium">Flat {flat.flatNumber}</p>
                           <p className="text-[10px] text-muted-foreground">
-                            Floor {flat.floor} • {FLAT_TYPES.find(t => t.id === flat.type)?.label} • {formatCurrency(flat.monthlyRent)}
+                            Floor {flat.floor} • {flat.flatType.label} • {formatCurrency(flat.monthlyRent)}
                           </p>
                         </div>
                       </div>
@@ -398,6 +492,8 @@ function FlatsManagement({ buildingId, flats, onAddFlat, onRemoveFlat, onEditFla
                           variant="ghost"
                           size="sm"
                           onClick={() => startEditing(flat)}
+                          disabled={isBusy}
+                          aria-label={`Edit flat ${flat.flatNumber}`}
                           className="h-7 w-7 p-0 text-muted-foreground hover:text-primary"
                         >
                           <Edit2 className="h-3.5 w-3.5" />
@@ -405,7 +501,9 @@ function FlatsManagement({ buildingId, flats, onAddFlat, onRemoveFlat, onEditFla
                         <Button
                           variant="ghost"
                           size="sm"
-                          onClick={() => onRemoveFlat(flat.id)}
+                          onClick={() => handleRemoveFlat(flat)}
+                          disabled={isBusy}
+                          aria-label={`Remove flat ${flat.flatNumber}`}
                           className="h-7 w-7 p-0 text-muted-foreground hover:text-destructive"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
@@ -423,19 +521,56 @@ function FlatsManagement({ buildingId, flats, onAddFlat, onRemoveFlat, onEditFla
   )
 }
 
-function ExpenseTypesManagement() {
-  const [customTypes, setCustomTypes] = useState<string[]>([])
-  const [newType, setNewType] = useState('')
+interface ExpenseTypesManagementProps {
+  /** Built-in and custom expense types of this building (from the database). */
+  types: ExpenseType[]
+  onAdd: (label: string) => Promise<void>
+  onRemove: (typeId: string) => Promise<void>
+}
 
-  const handleAddType = () => {
-    if (newType.trim() && !customTypes.includes(newType.trim())) {
-      setCustomTypes([...customTypes, newType.trim()])
+function ExpenseTypesManagement({ types, onAdd, onRemove }: ExpenseTypesManagementProps) {
+  const [newType, setNewType] = useState('')
+  const [error, setError] = useState('')
+  const [isBusy, setIsBusy] = useState(false)
+
+  const defaultTypes = types.filter((type) => type.isSystem)
+  const customTypes = types.filter((type) => !type.isSystem)
+
+  const handleAddType = async () => {
+    if (isBusy) return
+    const label = newType.trim()
+    if (!label) {
+      setError("Enter a type name")
+      return
+    }
+    if (types.some((type) => type.label.toLowerCase() === label.toLowerCase())) {
+      setError("That type already exists")
+      return
+    }
+
+    setIsBusy(true)
+    setError('')
+    try {
+      await onAdd(label)
       setNewType('')
+    } catch (addError) {
+      setError(errorMessage(addError))
+    } finally {
+      setIsBusy(false)
     }
   }
 
-  const handleRemoveType = (type: string) => {
-    setCustomTypes(customTypes.filter(t => t !== type))
+  const handleRemoveType = async (typeId: string) => {
+    if (isBusy) return
+    setIsBusy(true)
+    setError('')
+    try {
+      await onRemove(typeId)
+    } catch (removeError) {
+      setError(errorMessage(removeError))
+    } finally {
+      setIsBusy(false)
+    }
   }
 
   return (
@@ -453,7 +588,7 @@ function ExpenseTypesManagement() {
         </CardHeader>
         <CardContent className="px-4 pb-4">
           <div className="flex flex-wrap gap-2">
-            {EXPENSE_CATEGORIES.map((cat) => (
+            {defaultTypes.map((cat) => (
               <span 
                 key={cat.id}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium"
@@ -475,7 +610,8 @@ function ExpenseTypesManagement() {
             Custom Expense Types
           </CardTitle>
           <CardDescription className="text-xs">
-            Add custom expense categories for this building
+            Add custom expense categories for this building. Removing a type keeps
+            the expenses already recorded under it.
           </CardDescription>
         </CardHeader>
         <CardContent className="px-4 pb-4">
@@ -483,14 +619,26 @@ function ExpenseTypesManagement() {
             <Input
               placeholder="Enter new expense type..."
               value={newType}
-              onChange={(e) => setNewType(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && handleAddType()}
+              onChange={(e) => {
+                setNewType(e.target.value)
+                if (error) setError('')
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault()
+                  handleAddType()
+                }
+              }}
               className="h-9 text-sm flex-1"
+              maxLength={60}
+              disabled={isBusy}
             />
-            <Button size="sm" onClick={handleAddType} className="h-9">
-              <Plus className="h-4 w-4" />
+            <Button size="sm" onClick={handleAddType} className="h-9" disabled={isBusy} aria-label="Add expense type">
+              {isBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
             </Button>
           </div>
+
+          {error && <p role="alert" className="text-xs text-destructive mb-3">{error}</p>}
 
           {customTypes.length === 0 ? (
             <div className="text-center py-6 text-muted-foreground">
@@ -501,13 +649,18 @@ function ExpenseTypesManagement() {
             <div className="flex flex-wrap gap-2">
               {customTypes.map((type) => (
                 <span 
-                  key={type}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium bg-secondary text-foreground"
+                  key={type.id}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium"
+                  style={{ backgroundColor: type.bgColor, color: type.color }}
                 >
-                  📋 {type}
+                  <span>{type.icon}</span>
+                  {type.label}
                   <button
-                    onClick={() => handleRemoveType(type)}
-                    className="ml-1 hover:text-destructive"
+                    type="button"
+                    onClick={() => handleRemoveType(type.id)}
+                    disabled={isBusy}
+                    aria-label={`Remove ${type.label}`}
+                    className="ml-1 hover:text-destructive disabled:opacity-50"
                   >
                     ×
                   </button>

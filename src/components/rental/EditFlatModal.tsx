@@ -19,58 +19,67 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { Flat, FLAT_TYPES } from "@/types/rental"
+import { errorMessage } from "@/lib/api"
+import type { Flat, FlatInput, FlatType } from "@/types/rental"
 import { Loader2 } from "lucide-react"
 
 interface EditFlatModalProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   flat: Flat
-  onSubmit: (flatId: string, data: Partial<Flat>) => Promise<void>
+  /** Flat types that can be chosen (from the database). */
+  flatTypes: FlatType[]
+  onSubmit: (flatId: string, data: FlatInput) => Promise<void>
 }
 
-export function EditFlatModal({ open, onOpenChange, flat, onSubmit }: EditFlatModalProps) {
+const formFromFlat = (flat: Flat) => ({
+  flatNumber: flat.flatNumber,
+  floor: flat.floor,
+  flatTypeId: flat.flatType.id,
+  monthlyRent: flat.monthlyRent,
+  tenantName: flat.tenantName || '',
+  tenantPhone: flat.tenantPhone || '',
+})
+
+export function EditFlatModal({ open, onOpenChange, flat, flatTypes, onSubmit }: EditFlatModalProps) {
   const [isSubmitting, setIsSubmitting] = useState(false)
-  const [formData, setFormData] = useState({
-    flatNumber: flat.flatNumber,
-    floor: flat.floor,
-    type: flat.type,
-    monthlyRent: flat.monthlyRent,
-    tenantName: flat.tenantName || '',
-    tenantPhone: flat.tenantPhone || '',
-    isOccupied: flat.isOccupied,
-  })
+  const [submitError, setSubmitError] = useState("")
+  const [formData, setFormData] = useState(() => formFromFlat(flat))
 
   // Reset form when flat changes
   useEffect(() => {
-    setFormData({
-      flatNumber: flat.flatNumber,
-      floor: flat.floor,
-      type: flat.type,
-      monthlyRent: flat.monthlyRent,
-      tenantName: flat.tenantName || '',
-      tenantPhone: flat.tenantPhone || '',
-      isOccupied: flat.isOccupied,
-    })
+    setFormData(formFromFlat(flat))
+    setSubmitError("")
   }, [flat])
+
+  // Keep the flat's current type selectable even if it is no longer offered.
+  const typeOptions = flatTypes.some((type) => type.id === flat.flatType.id)
+    ? flatTypes
+    : [...flatTypes, flat.flatType]
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+
+    if (!formData.flatNumber.trim()) {
+      setSubmitError("Flat number is required")
+      return
+    }
     
     setIsSubmitting(true)
+    setSubmitError("")
     try {
       await onSubmit(flat.id, {
-        flatNumber: formData.flatNumber,
+        flatNumber: formData.flatNumber.trim(),
         floor: formData.floor,
-        type: formData.type,
+        flatTypeId: formData.flatTypeId,
         monthlyRent: formData.monthlyRent,
-        tenantName: formData.tenantName || null,
-        tenantPhone: formData.tenantPhone || null,
-        isOccupied: !!formData.tenantName,
+        // A flat with a tenant name counts as occupied.
+        tenantName: formData.tenantName.trim() || null,
+        tenantPhone: formData.tenantPhone.trim() || null,
       })
       onOpenChange(false)
     } catch (error) {
-      console.error("Error updating flat:", error)
+      setSubmitError(errorMessage(error))
     } finally {
       setIsSubmitting(false)
     }
@@ -98,6 +107,7 @@ export function EditFlatModal({ open, onOpenChange, flat, onSubmit }: EditFlatMo
                 onChange={(e) => setFormData(prev => ({ ...prev, flatNumber: e.target.value }))}
                 className="h-10"
                 placeholder="e.g., 101"
+                maxLength={20}
               />
             </div>
 
@@ -106,9 +116,9 @@ export function EditFlatModal({ open, onOpenChange, flat, onSubmit }: EditFlatMo
               <Label className="text-sm font-medium">Floor *</Label>
               <Input
                 type="number"
-                min={1}
+                min={0}
                 value={formData.floor}
-                onChange={(e) => setFormData(prev => ({ ...prev, floor: parseInt(e.target.value) || 1 }))}
+                onChange={(e) => setFormData(prev => ({ ...prev, floor: parseInt(e.target.value) || 0 }))}
                 className="h-10"
               />
             </div>
@@ -119,14 +129,14 @@ export function EditFlatModal({ open, onOpenChange, flat, onSubmit }: EditFlatMo
             <div className="space-y-2">
               <Label className="text-sm font-medium">Flat Type *</Label>
               <Select
-                value={formData.type}
-                onValueChange={(value: Flat['type']) => setFormData(prev => ({ ...prev, type: value }))}
+                value={formData.flatTypeId}
+                onValueChange={(value) => setFormData(prev => ({ ...prev, flatTypeId: value }))}
               >
                 <SelectTrigger className="h-10">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  {FLAT_TYPES.map((type) => (
+                  {typeOptions.map((type) => (
                     <SelectItem key={type.id} value={type.id}>
                       {type.label}
                     </SelectItem>
@@ -140,8 +150,9 @@ export function EditFlatModal({ open, onOpenChange, flat, onSubmit }: EditFlatMo
               <Label className="text-sm font-medium">Monthly Rent (PKR) *</Label>
               <Input
                 type="number"
+                min={0}
                 value={formData.monthlyRent}
-                onChange={(e) => setFormData(prev => ({ ...prev, monthlyRent: parseInt(e.target.value) || 0 }))}
+                onChange={(e) => setFormData(prev => ({ ...prev, monthlyRent: parseFloat(e.target.value) || 0 }))}
                 className="h-10"
               />
             </div>
@@ -155,6 +166,7 @@ export function EditFlatModal({ open, onOpenChange, flat, onSubmit }: EditFlatMo
               onChange={(e) => setFormData(prev => ({ ...prev, tenantName: e.target.value }))}
               className="h-10"
               placeholder="Leave empty if vacant"
+              maxLength={120}
             />
           </div>
 
@@ -166,8 +178,15 @@ export function EditFlatModal({ open, onOpenChange, flat, onSubmit }: EditFlatMo
               onChange={(e) => setFormData(prev => ({ ...prev, tenantPhone: e.target.value }))}
               className="h-10"
               placeholder="Contact number"
+              maxLength={30}
             />
           </div>
+
+          {submitError && (
+            <p role="alert" className="text-sm text-destructive">
+              {submitError}
+            </p>
+          )}
 
           <DialogFooter className="gap-2 pt-4">
             <Button
@@ -194,4 +213,3 @@ export function EditFlatModal({ open, onOpenChange, flat, onSubmit }: EditFlatMo
     </Dialog>
   )
 }
-

@@ -4,21 +4,24 @@ import { useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { CustomIncomeType, listIncomeTypes } from "@/types/income"
-import { Plus, X } from "lucide-react"
+import { errorMessage } from "@/lib/api"
+import type { IncomeType } from "@/types/income"
+import { Loader2, Plus, X } from "lucide-react"
 
 interface IncomeTypeManagerProps {
-  customTypes: CustomIncomeType[]
-  onAdd: (label: string) => void
-  onRemove: (typeId: string) => void
+  /** Built-in and custom income types of this building (from the database). */
+  types: IncomeType[]
+  onAdd: (label: string) => Promise<void>
+  onRemove: (typeId: string) => Promise<void>
 }
 
-export function IncomeTypeManager({ customTypes, onAdd, onRemove }: IncomeTypeManagerProps) {
+export function IncomeTypeManager({ types, onAdd, onRemove }: IncomeTypeManagerProps) {
   const [draft, setDraft] = useState("")
   const [error, setError] = useState("")
-  const types = listIncomeTypes(customTypes)
+  const [isBusy, setIsBusy] = useState(false)
 
-  const handleAdd = () => {
+  const handleAdd = async () => {
+    if (isBusy) return
     const label = draft.trim()
     if (!label) {
       setError("Enter a type name")
@@ -29,9 +32,30 @@ export function IncomeTypeManager({ customTypes, onAdd, onRemove }: IncomeTypeMa
       setError("That type already exists")
       return
     }
-    onAdd(label)
-    setDraft("")
+
+    setIsBusy(true)
     setError("")
+    try {
+      await onAdd(label)
+      setDraft("")
+    } catch (addError) {
+      setError(errorMessage(addError))
+    } finally {
+      setIsBusy(false)
+    }
+  }
+
+  const handleRemove = async (typeId: string) => {
+    if (isBusy) return
+    setIsBusy(true)
+    setError("")
+    try {
+      await onRemove(typeId)
+    } catch (removeError) {
+      setError(errorMessage(removeError))
+    } finally {
+      setIsBusy(false)
+    }
   }
 
   return (
@@ -40,6 +64,7 @@ export function IncomeTypeManager({ customTypes, onAdd, onRemove }: IncomeTypeMa
         <CardTitle className="text-sm font-semibold">Income types</CardTitle>
         <CardDescription className="text-xs">
           Built-in types stay in place. Add a type when you need one that is not listed.
+          Removing a type keeps the entries already recorded under it.
         </CardDescription>
       </CardHeader>
       <CardContent className="px-4 pb-4 space-y-4">
@@ -51,11 +76,12 @@ export function IncomeTypeManager({ customTypes, onAdd, onRemove }: IncomeTypeMa
               style={{ backgroundColor: type.bgColor, color: type.color }}
             >
               {type.label}
-              {!type.builtin && (
+              {!type.isSystem && (
                 <button
                   type="button"
-                  onClick={() => onRemove(type.id)}
-                  className="rounded-sm hover:text-destructive"
+                  onClick={() => handleRemove(type.id)}
+                  disabled={isBusy}
+                  className="rounded-sm hover:text-destructive disabled:opacity-50"
                   aria-label={`Remove ${type.label}`}
                 >
                   <X className="h-3 w-3" />
@@ -79,13 +105,19 @@ export function IncomeTypeManager({ customTypes, onAdd, onRemove }: IncomeTypeMa
             }}
             placeholder="New income type"
             className="h-9 text-sm"
+            maxLength={60}
+            disabled={isBusy}
           />
-          <Button type="button" size="sm" onClick={handleAdd} className="h-9">
-            <Plus className="h-3.5 w-3.5 mr-1.5" />
+          <Button type="button" size="sm" onClick={handleAdd} className="h-9" disabled={isBusy}>
+            {isBusy ? (
+              <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />
+            ) : (
+              <Plus className="h-3.5 w-3.5 mr-1.5" />
+            )}
             Add type
           </Button>
         </div>
-        {error && <p className="text-xs text-destructive">{error}</p>}
+        {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
       </CardContent>
     </Card>
   )

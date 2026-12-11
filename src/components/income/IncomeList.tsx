@@ -11,29 +11,34 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { formatCurrency, formatDate } from "@/lib/utils"
-import { CustomIncomeType, Income, listIncomeTypes, resolveIncomeType } from "@/types/income"
+import type { TypeRef } from "@/types/common"
+import type { Income, IncomeType } from "@/types/income"
 import { ArrowDown, ArrowUp, ArrowUpDown, Calendar, Filter, Search, X } from "lucide-react"
 
 interface IncomeListProps {
   incomes: Income[]
-  customTypes: CustomIncomeType[]
+  /** Types that can currently be chosen, for the filter. */
+  types: IncomeType[]
 }
 
 type SortField = "date" | "amount"
 type SortOrder = "asc" | "desc"
 
-const PAYMENT_LABELS: Record<string, string> = {
-  cash: "Cash",
-  bank: "Bank",
-  online: "Online",
-}
-
-export function IncomeList({ incomes, customTypes }: IncomeListProps) {
+export function IncomeList({ incomes, types }: IncomeListProps) {
   const [searchQuery, setSearchQuery] = useState("")
   const [typeFilter, setTypeFilter] = useState<string>("all")
   const [sortField, setSortField] = useState<SortField>("date")
   const [sortOrder, setSortOrder] = useState<SortOrder>("desc")
-  const typeOptions = listIncomeTypes(customTypes)
+
+  // Filter options: current types, plus removed types that listed entries still use.
+  const typeOptions = useMemo(() => {
+    const options = new Map<string, TypeRef>()
+    types.forEach((type) => options.set(type.id, type))
+    incomes.forEach((entry) => {
+      if (!options.has(entry.type.id)) options.set(entry.type.id, entry.type)
+    })
+    return Array.from(options.values())
+  }, [types, incomes])
 
   const filteredIncomes = useMemo(() => {
     let result = [...incomes]
@@ -42,7 +47,7 @@ export function IncomeList({ incomes, customTypes }: IncomeListProps) {
       const query = searchQuery.toLowerCase()
       result = result.filter((entry) => {
         return (
-          entry.typeLabel.toLowerCase().includes(query) ||
+          entry.type.label.toLowerCase().includes(query) ||
           entry.notes?.toLowerCase().includes(query) ||
           entry.amount.toString().includes(query) ||
           formatDate(entry.date).toLowerCase().includes(query)
@@ -51,7 +56,7 @@ export function IncomeList({ incomes, customTypes }: IncomeListProps) {
     }
 
     if (typeFilter !== "all") {
-      result = result.filter((entry) => entry.typeId === typeFilter)
+      result = result.filter((entry) => entry.type.id === typeFilter)
     }
 
     result.sort((a, b) => {
@@ -160,7 +165,7 @@ export function IncomeList({ incomes, customTypes }: IncomeListProps) {
               </thead>
               <tbody className="divide-y divide-border bg-card">
                 {filteredIncomes.map((entry) => {
-                  const info = resolveIncomeType(entry.typeId, customTypes, entry.typeLabel)
+                  const info = entry.type
                   return (
                     <tr key={entry.id} className="hover:bg-muted/60">
                       <td className="py-3 px-4 whitespace-nowrap">
@@ -174,14 +179,14 @@ export function IncomeList({ incomes, customTypes }: IncomeListProps) {
                           className="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-medium"
                           style={{ backgroundColor: info.bgColor, color: info.color }}
                         >
-                          {entry.typeLabel}
+                          {info.label}
                         </span>
                       </td>
                       <td className="py-3 px-4 whitespace-nowrap text-right text-sm font-semibold">
                         {formatCurrency(entry.amount)}
                       </td>
                       <td className="py-3 px-4 whitespace-nowrap text-xs text-muted-foreground">
-                        {PAYMENT_LABELS[entry.paymentMethod] || entry.paymentMethod}
+                        {entry.paymentMethod.label}
                       </td>
                       <td className="py-3 px-4 text-sm text-muted-foreground truncate max-w-[220px]">
                         {entry.notes || "—"}
@@ -196,7 +201,7 @@ export function IncomeList({ incomes, customTypes }: IncomeListProps) {
         {filteredIncomes.length > 0 && (
           <div className="md:hidden max-h-[500px] overflow-y-auto space-y-3">
             {filteredIncomes.map((entry) => {
-              const info = resolveIncomeType(entry.typeId, customTypes, entry.typeLabel)
+              const info = entry.type
               return (
                 <div key={entry.id} className="rounded-lg border border-border p-4">
                   <div className="flex items-start justify-between gap-3">
@@ -205,7 +210,7 @@ export function IncomeList({ incomes, customTypes }: IncomeListProps) {
                         className="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-medium"
                         style={{ backgroundColor: info.bgColor, color: info.color }}
                       >
-                        {entry.typeLabel}
+                        {info.label}
                       </span>
                       <p className="mt-2 text-xs text-muted-foreground flex items-center gap-1">
                         <Calendar className="h-3 w-3" />

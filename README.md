@@ -25,6 +25,7 @@ A modern, clean, and professional residential building expense management web ap
 
 - Node.js 18+ 
 - npm or yarn
+- A [Supabase](https://supabase.com) project
 
 ### Installation
 
@@ -33,52 +34,71 @@ A modern, clean, and professional residential building expense management web ap
 npm install
 ```
 
-2. Run the development server:
+2. Connect Supabase. Copy `.env.example` to `.env.local` and fill in the two
+   values from the Supabase dashboard (Project Settings → API):
+```
+NEXT_PUBLIC_SUPABASE_URL=https://<project-ref>.supabase.co
+NEXT_PUBLIC_SUPABASE_ANON_KEY=<anon / publishable key>
+```
+   Never put the `service_role` key in this file. The app does not need it.
+
+3. Create the database. In the Supabase dashboard open the SQL Editor and run
+   the files in `supabase/migrations` in order:
+   `0001_schema.sql`, `0002_rls_triggers.sql`, `0003_functions.sql`, `0004_seed.sql`.
+
+4. Create the people who may sign in (Authentication → Users → Add user, with
+   email and password), and turn off public sign-ups (Authentication → Sign In /
+   Providers → "Allow new users to sign up"). Every signed-in user can see and
+   change all buildings.
+
+5. Run the development server (restart it after changing `.env.local`):
 ```bash
 npm run dev
 ```
 
-3. Open [http://localhost:3000](http://localhost:3000) in your browser.
+6. Open [http://localhost:3000](http://localhost:3000) in your browser and sign in.
 
 ## Project Structure
 
 ```
+supabase/
+└── migrations/            # Tables, security rules, functions and starting data
 src/
-├── app/                    # Next.js App Router pages
+├── middleware.ts          # Requires sign-in for every page and /api route
+├── app/
 │   ├── layout.tsx         # Root layout
 │   ├── page.tsx           # Dashboard page
+│   ├── login/             # Sign-in page
+│   ├── api/               # Backend routes (the only way the app reads or writes data)
 │   └── globals.css        # Global styles
-├── components/
-│   ├── ui/                # Reusable UI components
-│   ├── layout/            # Layout components (Header)
-│   ├── dashboard/         # Dashboard-specific components
-│   └── expenses/          # Expense-related components
-├── data/
-│   └── mockData.ts        # Mock data and utility functions
+├── components/            # UI, by area (expenses, income, rental, settings, ...)
 ├── lib/
-│   ├── utils.ts           # Utility functions
-│   └── api.ts             # API placeholder functions
-└── types/
-    └── expense.ts         # TypeScript types and constants
+│   ├── api.ts             # Typed client for the /api routes
+│   ├── supabase/          # Supabase clients (server and browser)
+│   ├── server/            # Shared code for the API routes
+│   ├── validation/        # Input checks for the API routes
+│   └── utils.ts           # Utility functions
+└── types/                 # Shapes shared by the API and the frontend
 ```
 
-## Expense Categories
+## Where the data lives
 
-- ⚡ Electricity
-- 💧 Water
-- 🔥 Gas
-- 🔧 Maintenance
-- 🧹 Cleaning
-- 🛡️ Security
-- 🛠️ Repairs
-- 🛗 Lift/Elevator
-- 📦 Other
+Nothing is hardcoded in the frontend. Buildings, payment methods, flat types,
+expense types, income types, expenses, incomes, flats, rent payments and the
+profit split are all rows in the database, and every total and chart is
+calculated by the backend.
+
+- Custom expense types and income types are added and removed in the app
+  (Settings). Removing one keeps the entries already recorded under it.
+- Buildings, payment methods, flat types and the built-in expense and income
+  types are edited in the Supabase dashboard (Table Editor).
+- Recording a rent payment creates the matching "Rental income" entry
+  automatically. That entry is changed by changing the rent payment.
 
 ## Future Improvements
 
-- [ ] Supabase integration for persistent data storage
-- [ ] User authentication
-- [ ] Expense editing and deletion
+- [ ] Expense and income editing and deletion in the UI (the API supports both)
+- [ ] Editing the profit split in the UI (the API supports it)
 - [ ] Export to PDF/Excel
 - [ ] Multi-language support (Urdu/English)
 - [ ] Monthly reports and analytics

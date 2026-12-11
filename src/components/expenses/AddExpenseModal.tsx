@@ -20,57 +20,63 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { 
-  ExpenseFormData, 
-  ExpenseCategory, 
-  PaymentMethod,
-  EXPENSE_CATEGORIES, 
-  PAYMENT_METHODS 
-} from "@/types/expense"
+import { errorMessage } from "@/lib/api"
+import { todayISO } from "@/lib/utils"
+import type { PaymentMethod } from "@/types/common"
+import type { ExpenseInput, ExpenseType } from "@/types/expense"
 import { Loader2 } from "lucide-react"
 
 interface AddExpenseModalProps {
   open: boolean
   onOpenChange: (open: boolean) => void
-  onSubmit: (data: ExpenseFormData) => Promise<void>
+  /** Expense types that can be chosen (from the database). */
+  types: ExpenseType[]
+  /** Payment methods that can be chosen (from the database). */
+  paymentMethods: PaymentMethod[]
+  onSubmit: (data: ExpenseInput) => Promise<void>
 }
 
 interface FormErrors {
   amount?: string
-  category?: string
+  typeId?: string
   date?: string
-  paymentMethod?: string
+  paymentMethodId?: string
 }
 
-export function AddExpenseModal({ open, onOpenChange, onSubmit }: AddExpenseModalProps) {
+const emptyForm = () => ({
+  amount: "",
+  typeId: "",
+  date: todayISO(),
+  paymentMethodId: "",
+  notes: "",
+})
+
+export function AddExpenseModal({ open, onOpenChange, types, paymentMethods, onSubmit }: AddExpenseModalProps) {
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [errors, setErrors] = useState<FormErrors>({})
-  
-  const [formData, setFormData] = useState<ExpenseFormData>({
-    amount: "",
-    category: "maintenance" as ExpenseCategory,
-    date: new Date().toISOString().split('T')[0],
-    paymentMethod: "cash" as PaymentMethod,
-    notes: "",
-  })
+  const [submitError, setSubmitError] = useState("")
+  const [formData, setFormData] = useState(emptyForm)
+
+  // The first payment method is preselected, as before.
+  const paymentMethodId = formData.paymentMethodId || paymentMethods[0]?.id || ""
 
   const validateForm = (): boolean => {
     const newErrors: FormErrors = {}
     
-    if (!formData.amount || parseFloat(formData.amount) <= 0) {
+    if (!formData.amount || !(parseFloat(formData.amount) > 0)) {
       newErrors.amount = "Please enter a valid amount"
     }
     
-    if (!formData.category) {
-      newErrors.category = "Please select a category"
+    if (!formData.typeId) {
+      newErrors.typeId = "Please select a category"
     }
     
     if (!formData.date) {
       newErrors.date = "Please select a date"
     }
     
-    if (!formData.paymentMethod) {
-      newErrors.paymentMethod = "Please select a payment method"
+    if (!paymentMethodId) {
+      newErrors.paymentMethodId = "Please select a payment method"
     }
     
     setErrors(newErrors)
@@ -83,20 +89,22 @@ export function AddExpenseModal({ open, onOpenChange, onSubmit }: AddExpenseModa
     if (!validateForm()) return
     
     setIsSubmitting(true)
+    setSubmitError("")
     try {
-      await onSubmit(formData)
-      // Reset form on success
-      setFormData({
-        amount: "",
-        category: "maintenance",
-        date: new Date().toISOString().split('T')[0],
-        paymentMethod: "cash",
-        notes: "",
+      await onSubmit({
+        amount: parseFloat(formData.amount),
+        typeId: formData.typeId,
+        date: formData.date,
+        paymentMethodId,
+        notes: formData.notes.trim() || null,
       })
+      // Reset form on success
+      setFormData(emptyForm())
       setErrors({})
       onOpenChange(false)
     } catch (error) {
-      console.error("Error submitting expense:", error)
+      // Keep the form open with what was typed so it can be corrected or retried.
+      setSubmitError(errorMessage(error))
     } finally {
       setIsSubmitting(false)
     }
@@ -148,15 +156,15 @@ export function AddExpenseModal({ open, onOpenChange, onSubmit }: AddExpenseModa
 
           {/* Category */}
           <div className="space-y-2">
-            <Label error={!!errors.category} className="text-sm font-medium">
+            <Label error={!!errors.typeId} className="text-sm font-medium">
               Expense Category *
             </Label>
             <Select
-              value={formData.category}
-              onValueChange={(value: ExpenseCategory) => {
-                setFormData(prev => ({ ...prev, category: value }))
-                if (errors.category) {
-                  setErrors(prev => ({ ...prev, category: undefined }))
+              value={formData.typeId}
+              onValueChange={(value) => {
+                setFormData(prev => ({ ...prev, typeId: value }))
+                if (errors.typeId) {
+                  setErrors(prev => ({ ...prev, typeId: undefined }))
                 }
               }}
             >
@@ -164,7 +172,7 @@ export function AddExpenseModal({ open, onOpenChange, onSubmit }: AddExpenseModa
                 <SelectValue placeholder="Select category" />
               </SelectTrigger>
               <SelectContent>
-                {EXPENSE_CATEGORIES.map((category) => (
+                {types.map((category) => (
                   <SelectItem key={category.id} value={category.id}>
                     <span className="flex items-center gap-2">
                       <span>{category.icon}</span>
@@ -174,8 +182,8 @@ export function AddExpenseModal({ open, onOpenChange, onSubmit }: AddExpenseModa
                 ))}
               </SelectContent>
             </Select>
-            {errors.category && (
-              <p className="text-xs text-destructive">{errors.category}</p>
+            {errors.typeId && (
+              <p className="text-xs text-destructive">{errors.typeId}</p>
             )}
           </div>
 
@@ -204,15 +212,15 @@ export function AddExpenseModal({ open, onOpenChange, onSubmit }: AddExpenseModa
 
           {/* Payment Method */}
           <div className="space-y-2">
-            <Label error={!!errors.paymentMethod} className="text-sm font-medium">
+            <Label error={!!errors.paymentMethodId} className="text-sm font-medium">
               Payment Method *
             </Label>
             <Select
-              value={formData.paymentMethod}
-              onValueChange={(value: PaymentMethod) => {
-                setFormData(prev => ({ ...prev, paymentMethod: value }))
-                if (errors.paymentMethod) {
-                  setErrors(prev => ({ ...prev, paymentMethod: undefined }))
+              value={paymentMethodId}
+              onValueChange={(value) => {
+                setFormData(prev => ({ ...prev, paymentMethodId: value }))
+                if (errors.paymentMethodId) {
+                  setErrors(prev => ({ ...prev, paymentMethodId: undefined }))
                 }
               }}
             >
@@ -220,15 +228,15 @@ export function AddExpenseModal({ open, onOpenChange, onSubmit }: AddExpenseModa
                 <SelectValue placeholder="Select payment method" />
               </SelectTrigger>
               <SelectContent>
-                {PAYMENT_METHODS.map((method) => (
+                {paymentMethods.map((method) => (
                   <SelectItem key={method.id} value={method.id}>
                     {method.label}
                   </SelectItem>
                 ))}
               </SelectContent>
             </Select>
-            {errors.paymentMethod && (
-              <p className="text-xs text-destructive">{errors.paymentMethod}</p>
+            {errors.paymentMethodId && (
+              <p className="text-xs text-destructive">{errors.paymentMethodId}</p>
             )}
           </div>
 
@@ -243,8 +251,15 @@ export function AddExpenseModal({ open, onOpenChange, onSubmit }: AddExpenseModa
               value={formData.notes}
               onChange={(e) => setFormData(prev => ({ ...prev, notes: e.target.value }))}
               rows={4}
+              maxLength={1000}
             />
           </div>
+
+          {submitError && (
+            <p role="alert" className="text-sm text-destructive">
+              {submitError}
+            </p>
+          )}
 
           <DialogFooter className="gap-3 pt-6">
             <Button
@@ -272,5 +287,3 @@ export function AddExpenseModal({ open, onOpenChange, onSubmit }: AddExpenseModa
     </Dialog>
   )
 }
-
-

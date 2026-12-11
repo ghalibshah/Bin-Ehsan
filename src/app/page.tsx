@@ -1,8 +1,8 @@
 "use client"
 
-import { useState, useCallback } from "react"
+import { useState, useCallback, useEffect, useRef } from "react"
 import { IntroAnimation } from "@/components/intro/IntroAnimation"
-import { BuildingSelector, BuildingInfo } from "@/components/intro/BuildingSelector"
+import { BuildingSelector } from "@/components/intro/BuildingSelector"
 import { Header } from "@/components/layout/Header"
 import { Sidebar, NavItem } from "@/components/layout/Sidebar"
 import { SummaryCards } from "@/components/dashboard/SummaryCards"
@@ -20,168 +20,290 @@ import { ProfitOverviewCards } from "@/components/income/ProfitOverviewCards"
 import { ProfitDistributionCard } from "@/components/income/ProfitDistributionCard"
 import { ExpenseTrendChart } from "@/components/dashboard/ExpenseTrendChart"
 import { Button } from "@/components/ui/button"
-import { 
-  getBuildingExpenses,
-  addExpenseToBuilding,
-  getExpenseSummary, 
-  getExpenseTrendData, 
-  getCategoryBreakdown,
-  getFlatsWithRentStatus,
-  getRentalSummary,
-  getBuildingFlats,
-  getBuildingRentPayments,
-  addFlatToBuilding,
-  removeFlatFromBuilding,
-  updateFlatInBuilding,
-  addRentPayment,
-  getBuildingIncomes,
-  addIncomeToBuilding,
-  getCustomIncomeTypes,
-  addCustomIncomeType,
-  removeCustomIncomeType,
-  getIncomeSummary,
-  getIncomeTrendData,
-  getIncomeTypeBreakdown,
-} from "@/data/mockData"
-import { createExpense, createIncome } from "@/lib/api"
-import { Expense, ExpenseFormData } from "@/types/expense"
-import { CustomIncomeType, Income, IncomeFormData } from "@/types/income"
-import { Flat, RentPayment, RentStatus } from "@/types/rental"
-import { Plus, RefreshCw } from "lucide-react"
+import {
+  createExpense,
+  createExpenseType,
+  createFlat,
+  createIncome,
+  createIncomeType,
+  deleteExpenseType,
+  deleteFlat,
+  deleteIncomeType,
+  errorMessage,
+  fetchBuildings,
+  fetchExpenseSummary,
+  fetchExpenseTypes,
+  fetchExpenses,
+  fetchFlats,
+  fetchIncomeSummary,
+  fetchIncomeTypes,
+  fetchIncomes,
+  fetchLookups,
+  fetchProfit,
+  fetchRentPayments,
+  fetchRentalSummary,
+  recordRentPayment,
+  updateFlat,
+} from "@/lib/api"
+import { formatShortDate } from "@/lib/utils"
+import type { Building, Lookups, ProfitOverview } from "@/types/building"
+import type { EntrySummary, Page, TrendPoint } from "@/types/common"
+import type { Expense, ExpenseInput, ExpenseType } from "@/types/expense"
+import type { Income, IncomeInput, IncomeType } from "@/types/income"
+import type { Flat, FlatInput, RentPayment, RentPaymentInput, RentalSummary } from "@/types/rental"
+import { AlertCircle, Loader2, Plus, RefreshCw, X } from "lucide-react"
 
 type AppState = 'intro' | 'select' | 'dashboard'
 
+/** How many of the latest expenses and incomes are listed. Totals always cover everything. */
+const LIST_LIMIT = 100
+
+/** Everything shown for one building. All of it is loaded from the backend. */
+interface BuildingData {
+  expenseTypes: ExpenseType[]
+  incomeTypes: IncomeType[]
+  expenses: Page<Expense>
+  incomes: Page<Income>
+  expenseSummary: EntrySummary
+  incomeSummary: EntrySummary
+  flats: Flat[]
+  rentPayments: RentPayment[]
+  rentalSummary: RentalSummary
+  profit: ProfitOverview
+}
+
+type DataKey = keyof BuildingData
+
+const LOADERS: { [K in DataKey]: (buildingId: string) => Promise<BuildingData[K]> } = {
+  expenseTypes: fetchExpenseTypes,
+  incomeTypes: fetchIncomeTypes,
+  expenses: (buildingId) => fetchExpenses(buildingId, { limit: LIST_LIMIT }),
+  incomes: (buildingId) => fetchIncomes(buildingId, { limit: LIST_LIMIT }),
+  expenseSummary: fetchExpenseSummary,
+  incomeSummary: fetchIncomeSummary,
+  flats: fetchFlats,
+  rentPayments: (buildingId) => fetchRentPayments(buildingId),
+  rentalSummary: fetchRentalSummary,
+  profit: fetchProfit,
+}
+
+const ALL_KEYS = Object.keys(LOADERS) as DataKey[]
+
+// What has to be reloaded after each kind of change.
+const AFTER_EXPENSE_CHANGE: DataKey[] = ['expenses', 'expenseSummary', 'profit']
+const AFTER_INCOME_CHANGE: DataKey[] = ['incomes', 'incomeSummary', 'profit']
+const AFTER_FLAT_CHANGE: DataKey[] = ['flats', 'rentalSummary']
+const AFTER_RENT_CHANGE: DataKey[] = ['flats', 'rentPayments', 'rentalSummary', ...AFTER_INCOME_CHANGE]
+
+async function loadKeys(buildingId: string, keys: DataKey[]): Promise<Partial<BuildingData>> {
+  const values = await Promise.all(keys.map((key) => LOADERS[key](buildingId)))
+  return Object.fromEntries(keys.map((key, index) => [key, values[index]])) as Partial<BuildingData>
+}
+
+const REFRESH_FAILED =
+  "Your change was saved, but the page could not load the latest data. Press Refresh to try again."
+
+const withFormattedDate = (trend: TrendPoint[]) =>
+  trend.map((point) => ({ ...point, formattedDate: formatShortDate(point.date) }))
+
 export default function App() {
   const [appState, setAppState] = useState<AppState>('intro')
-  const [selectedBuilding, setSelectedBuilding] = useState<BuildingInfo | null>(null)
   const [activeNav, setActiveNav] = useState<NavItem>('expenses')
-  const [expenses, setExpenses] = useState<Expense[]>([])
-  const [incomes, setIncomes] = useState<Income[]>([])
-  const [customIncomeTypes, setCustomIncomeTypes] = useState<CustomIncomeType[]>([])
-  const [flats, setFlats] = useState<Flat[]>([])
-  const [rentPayments, setRentPayments] = useState<RentPayment[]>([])
+
+  // Buildings, payment methods and flat types.
+  const [buildings, setBuildings] = useState<Building[]>([])
+  const [lookups, setLookups] = useState<Lookups | null>(null)
+  const [isLoadingBuildings, setIsLoadingBuildings] = useState(true)
+  const [buildingsError, setBuildingsError] = useState<string | null>(null)
+
+  // The selected building and its data.
+  const [selectedBuildingId, setSelectedBuildingId] = useState<string | null>(null)
+  const [data, setData] = useState<BuildingData | null>(null)
+  const [dataError, setDataError] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+  const [isRefreshing, setIsRefreshing] = useState(false)
+
   const [isAddModalOpen, setIsAddModalOpen] = useState(false)
   const [isAddIncomeOpen, setIsAddIncomeOpen] = useState(false)
-  const [isRefreshing, setIsRefreshing] = useState(false)
-  const [refreshKey, setRefreshKey] = useState(0)
+
+  // Guards against responses that arrive after the user moved on.
+  const activeBuildingRef = useRef<string | null>(null)
+  const buildingsRequestRef = useRef(0)
+  const requestCounterRef = useRef(0)
+  const latestRequestRef = useRef<Partial<Record<DataKey, number>>>({})
+
+  const selectedBuilding = buildings.find((building) => building.id === selectedBuildingId) ?? null
+
+  const loadBuildings = useCallback(async (options?: { background?: boolean }) => {
+    const requestId = ++buildingsRequestRef.current
+    if (!options?.background) {
+      setIsLoadingBuildings(true)
+      setBuildingsError(null)
+    }
+    try {
+      const [buildingList, lookupData] = await Promise.all([fetchBuildings(), fetchLookups()])
+      if (buildingsRequestRef.current !== requestId) return
+      setBuildings(buildingList)
+      setLookups(lookupData)
+      setBuildingsError(null)
+    } catch (error) {
+      if (buildingsRequestRef.current !== requestId) return
+      // A background reload only updates the flat counts; the list already shown stays usable.
+      if (!options?.background) setBuildingsError(errorMessage(error))
+    } finally {
+      if (buildingsRequestRef.current === requestId && !options?.background) {
+        setIsLoadingBuildings(false)
+      }
+    }
+  }, [])
+
+  useEffect(() => {
+    loadBuildings()
+  }, [loadBuildings])
+
+  /**
+   * Reloads parts of the selected building's data. Returns false when the
+   * reload failed. Never throws, so a failed reload is not mistaken for a
+   * failed save.
+   */
+  const reload = useCallback(async (keys: DataKey[]): Promise<boolean> => {
+    const buildingId = activeBuildingRef.current
+    if (!buildingId) return true
+
+    const requestId = ++requestCounterRef.current
+    keys.forEach((key) => {
+      latestRequestRef.current[key] = requestId
+    })
+
+    try {
+      const loaded = await loadKeys(buildingId, keys)
+      if (activeBuildingRef.current !== buildingId) return true
+
+      // Skip anything a newer request is already loading.
+      const fresh: Partial<BuildingData> = {}
+      keys.forEach((key) => {
+        if (latestRequestRef.current[key] === requestId) Object.assign(fresh, { [key]: loaded[key] })
+      })
+      setData((previous) => (previous ? { ...previous, ...fresh } : previous))
+      return true
+    } catch {
+      return activeBuildingRef.current !== buildingId
+    }
+  }, [])
+
+  /** Reloads after a successful save and tells the user if that reload failed. */
+  const reloadAfterSave = useCallback(async (keys: DataKey[]) => {
+    const succeeded = await reload(keys)
+    setNotice(succeeded ? null : REFRESH_FAILED)
+  }, [reload])
+
+  const loadBuilding = useCallback(async (buildingId: string) => {
+    activeBuildingRef.current = buildingId
+    const requestId = ++requestCounterRef.current
+    ALL_KEYS.forEach((key) => {
+      latestRequestRef.current[key] = requestId
+    })
+    setData(null)
+    setDataError(null)
+    setNotice(null)
+
+    try {
+      const loaded = await loadKeys(buildingId, ALL_KEYS)
+      if (activeBuildingRef.current !== buildingId || latestRequestRef.current.profit !== requestId) return
+      setData(loaded as BuildingData)
+    } catch (error) {
+      if (activeBuildingRef.current !== buildingId) return
+      setDataError(errorMessage(error))
+    }
+  }, [])
 
   const handleIntroComplete = useCallback(() => {
     setAppState('select')
   }, [])
 
-  const handleBuildingSelect = useCallback((building: BuildingInfo) => {
-    setSelectedBuilding(building)
-    setExpenses(getBuildingExpenses(building.id))
-    setIncomes(getBuildingIncomes(building.id))
-    setCustomIncomeTypes(getCustomIncomeTypes(building.id))
-    setFlats(getBuildingFlats(building.id))
-    setRentPayments(getBuildingRentPayments(building.id))
+  const handleBuildingSelect = useCallback((building: Building) => {
+    setSelectedBuildingId(building.id)
     setActiveNav('expenses')
     setAppState('dashboard')
-  }, [])
+    loadBuilding(building.id)
+  }, [loadBuilding])
 
   const handleSwitchBuilding = useCallback(() => {
+    activeBuildingRef.current = null
+    setIsAddModalOpen(false)
+    setIsAddIncomeOpen(false)
     setAppState('select')
-  }, [])
+    // Pick up flat counts that changed while working in the building.
+    loadBuildings({ background: true })
+  }, [loadBuildings])
 
   const handleNavigation = useCallback((item: NavItem) => {
     setActiveNav(item)
   }, [])
 
-  const handleAddIncome = async (data: IncomeFormData) => {
-    if (!selectedBuilding) return
-    const income = await createIncome(data)
-    addIncomeToBuilding(selectedBuilding.id, income)
-    setIncomes(getBuildingIncomes(selectedBuilding.id))
+  // Each handler below throws when saving fails, so the form that called it
+  // can show the error and keep what was typed.
+
+  const handleAddExpense = async (input: ExpenseInput) => {
+    if (!selectedBuildingId) return
+    await createExpense(selectedBuildingId, input)
+    await reloadAfterSave(AFTER_EXPENSE_CHANGE)
   }
 
-  const handleAddIncomeType = (label: string) => {
-    if (!selectedBuilding) return
-    const created = addCustomIncomeType(selectedBuilding.id, label)
-    if (created) {
-      setCustomIncomeTypes(getCustomIncomeTypes(selectedBuilding.id))
-    }
+  const handleAddIncome = async (input: IncomeInput) => {
+    if (!selectedBuildingId) return
+    await createIncome(selectedBuildingId, input)
+    await reloadAfterSave(AFTER_INCOME_CHANGE)
   }
 
-  const handleRemoveIncomeType = (typeId: string) => {
-    if (!selectedBuilding) return
-    removeCustomIncomeType(selectedBuilding.id, typeId)
-    setCustomIncomeTypes(getCustomIncomeTypes(selectedBuilding.id))
+  const handleAddExpenseType = async (label: string) => {
+    if (!selectedBuildingId) return
+    await createExpenseType(selectedBuildingId, { label })
+    await reloadAfterSave(['expenseTypes'])
   }
 
-  const handleAddExpense = async (data: ExpenseFormData) => {
-    if (!selectedBuilding) return
-    
-    const newExpense = await createExpense(data)
-    addExpenseToBuilding(selectedBuilding.id, newExpense)
-    setExpenses(prev => [newExpense, ...prev])
+  const handleRemoveExpenseType = async (typeId: string) => {
+    await deleteExpenseType(typeId)
+    await reloadAfterSave(['expenseTypes'])
   }
 
-  const handleAddFlat = (flatData: Omit<Flat, 'id'>) => {
-    if (!selectedBuilding) return
-    
-    const newFlat: Flat = {
-      ...flatData,
-      id: `${selectedBuilding.id}-flat-${Date.now()}`,
-    }
-    addFlatToBuilding(selectedBuilding.id, newFlat)
-    setFlats(prev => [...prev, newFlat])
+  const handleAddIncomeType = async (label: string) => {
+    if (!selectedBuildingId) return
+    await createIncomeType(selectedBuildingId, { label })
+    await reloadAfterSave(['incomeTypes'])
   }
 
-  const handleRemoveFlat = (flatId: string) => {
-    if (!selectedBuilding) return
-    
-    removeFlatFromBuilding(selectedBuilding.id, flatId)
-    setFlats(prev => prev.filter(f => f.id !== flatId))
+  const handleRemoveIncomeType = async (typeId: string) => {
+    await deleteIncomeType(typeId)
+    await reloadAfterSave(['incomeTypes'])
   }
 
-  const handleEditFlat = async (flatId: string, updates: Partial<Flat>) => {
-    if (!selectedBuilding) return
-    
-    const updatedFlat = updateFlatInBuilding(selectedBuilding.id, flatId, updates)
-    if (updatedFlat) {
-      setFlats(prev => prev.map(f => f.id === flatId ? updatedFlat : f))
-      setRefreshKey(prev => prev + 1) // Force refresh of flatsWithRent
-    }
+  const handleAddFlat = async (input: FlatInput) => {
+    if (!selectedBuildingId) return
+    await createFlat(selectedBuildingId, input)
+    await reloadAfterSave(AFTER_FLAT_CHANGE)
   }
 
-  const handleRecordPayment = async (data: { 
-    flatId: string
-    amount: number
-    status: RentStatus
-    month: string
-    notes?: string 
-  }) => {
-    if (!selectedBuilding) return
-    
-    const payment: RentPayment = {
-      id: `${data.flatId}-rent-${data.month}-${Date.now()}`,
-      flatId: data.flatId,
-      amount: data.amount,
-      month: data.month,
-      paidDate: data.status === 'paid' || data.status === 'partial' 
-        ? new Date().toISOString().split('T')[0] 
-        : null,
-      status: data.status,
-      notes: data.notes,
-    }
-    
-    addRentPayment(selectedBuilding.id, payment)
-    setRentPayments(getBuildingRentPayments(selectedBuilding.id))
-    setRefreshKey(prev => prev + 1) // Force refresh
+  const handleRemoveFlat = async (flatId: string) => {
+    await deleteFlat(flatId)
+    await reloadAfterSave(AFTER_FLAT_CHANGE)
+  }
+
+  const handleEditFlat = async (flatId: string, input: FlatInput) => {
+    await updateFlat(flatId, input)
+    await reloadAfterSave(AFTER_FLAT_CHANGE)
+  }
+
+  const handleRecordPayment = async (flatId: string, month: string, input: RentPaymentInput) => {
+    await recordRentPayment(flatId, month, input)
+    // Money received as rent also appears under Income.
+    await reloadAfterSave(AFTER_RENT_CHANGE)
   }
 
   const handleRefresh = async () => {
     setIsRefreshing(true)
-    await new Promise(resolve => setTimeout(resolve, 1000))
-    if (selectedBuilding) {
-      setExpenses(getBuildingExpenses(selectedBuilding.id))
-      setIncomes(getBuildingIncomes(selectedBuilding.id))
-      setCustomIncomeTypes(getCustomIncomeTypes(selectedBuilding.id))
-      setFlats(getBuildingFlats(selectedBuilding.id))
-      setRentPayments(getBuildingRentPayments(selectedBuilding.id))
-      setRefreshKey(prev => prev + 1)
-    }
+    const succeeded = await reload(ALL_KEYS)
+    setNotice(succeeded ? null : "Could not load the latest data. Check your connection and press Refresh again.")
     setIsRefreshing(false)
   }
 
@@ -191,22 +313,17 @@ export default function App() {
   }
 
   // Show building selector
-  if (appState === 'select') {
-    return <BuildingSelector onSelect={handleBuildingSelect} />
+  if (appState === 'select' || !selectedBuilding) {
+    return (
+      <BuildingSelector
+        buildings={buildings}
+        isLoading={isLoadingBuildings}
+        error={buildingsError}
+        onRetry={() => loadBuildings()}
+        onSelect={handleBuildingSelect}
+      />
+    )
   }
-
-  // Show dashboard
-  if (!selectedBuilding) {
-    return <BuildingSelector onSelect={handleBuildingSelect} />
-  }
-
-  // Calculate data
-  const summary = getExpenseSummary(expenses)
-  const trendData = getExpenseTrendData(expenses)
-  const categoryData = getCategoryBreakdown(expenses)
-  const recentExpenses = expenses.slice(0, 20)
-  const flatsWithRent = getFlatsWithRentStatus(selectedBuilding.id)
-  const rentalSummary = getRentalSummary(selectedBuilding.id)
 
   const getPageTitle = () => {
     switch (activeNav) {
@@ -219,22 +336,15 @@ export default function App() {
 
   const getPageDescription = () => {
     switch (activeNav) {
-      case 'income': return `Record money received for ${selectedBuilding.displayName}`
-      case 'expenses': return `Track and manage ${selectedBuilding.displayName} expenses`
-      case 'rental': return `Manage flats and rent collection for ${selectedBuilding.displayName}`
-      case 'settings': return `Configure ${selectedBuilding.displayName} settings`
+      case 'income': return `Record money received for ${selectedBuilding.name}`
+      case 'expenses': return `Track and manage ${selectedBuilding.name} expenses`
+      case 'rental': return `Manage flats and rent collection for ${selectedBuilding.name}`
+      case 'settings': return `Configure ${selectedBuilding.name} settings`
     }
   }
 
-  const incomeSummary = getIncomeSummary(incomes)
-  const incomeTrend = getIncomeTrendData(incomes)
-  const incomeBreakdown = getIncomeTypeBreakdown(incomes)
-  const monthlyIncome = incomeSummary.totalCurrentMonth
-  const monthlyExpense = summary.totalCurrentMonth
-  const monthlyProfit = monthlyIncome - monthlyExpense
-  const totalIncome = incomes.reduce((sum, entry) => sum + entry.amount, 0)
-  const totalExpense = expenses.reduce((sum, entry) => sum + entry.amount, 0)
-  const totalProfit = totalIncome - totalExpense
+  const paymentMethods = lookups?.paymentMethods ?? []
+  const flatTypes = lookups?.flatTypes ?? []
 
   return (
     <div className="min-h-screen bg-background flex flex-col">
@@ -248,7 +358,7 @@ export default function App() {
         <Sidebar 
           activeItem={activeNav}
           onNavigate={handleNavigation}
-          buildingName={selectedBuilding.displayName}
+          buildingName={selectedBuilding.name}
         />
 
         {/* Main Content */}
@@ -265,7 +375,7 @@ export default function App() {
                 </p>
               </div>
               
-              {(activeNav === 'expenses' || activeNav === 'income') && (
+              {data && (activeNav === 'expenses' || activeNav === 'income') && (
                 <div className="flex items-center gap-2">
                   <Button
                     variant="outline"
@@ -300,76 +410,137 @@ export default function App() {
               )}
             </div>
 
+            {/* Shown when a change was saved but the page could not be reloaded */}
+            {notice && (
+              <div
+                role="alert"
+                className="mb-5 flex items-start gap-2 rounded-lg border border-border bg-[hsl(36,36%,94%)] px-3 py-2 text-xs text-[hsl(32,36%,28%)]"
+              >
+                <AlertCircle className="h-4 w-4 shrink-0 mt-px" />
+                <p className="flex-1">{notice}</p>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={handleRefresh}
+                  disabled={isRefreshing}
+                  className="h-6 px-2 text-[11px]"
+                >
+                  Refresh
+                </Button>
+                <button
+                  type="button"
+                  onClick={() => setNotice(null)}
+                  aria-label="Dismiss"
+                  className="rounded-sm hover:opacity-70"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
+
+            {/* Loading and error states for the building's data */}
+            {!data && !dataError && (
+              <div className="flex flex-col items-center justify-center py-24 text-muted-foreground">
+                <Loader2 className="h-6 w-6 animate-spin mb-3" />
+                <p className="text-sm">Loading {selectedBuilding.name}...</p>
+              </div>
+            )}
+
+            {!data && dataError && (
+              <div role="alert" className="flex flex-col items-center justify-center py-24 text-center">
+                <AlertCircle className="h-7 w-7 text-destructive mb-3" />
+                <p className="text-sm font-medium text-foreground">
+                  Could not load {selectedBuilding.name}
+                </p>
+                <p className="text-xs text-muted-foreground mt-1 max-w-sm">{dataError}</p>
+                <Button
+                  size="sm"
+                  onClick={() => loadBuilding(selectedBuilding.id)}
+                  className="h-8 text-xs mt-4"
+                >
+                  <RefreshCw className="h-3.5 w-3.5 mr-1.5" />
+                  Try again
+                </Button>
+              </div>
+            )}
+
             {/* Content based on active nav */}
-            {activeNav === 'income' && (
+            {data && activeNav === 'income' && (
               <div className="space-y-5">
                 <IncomeSummaryCards
-                  totalCurrentMonth={incomeSummary.totalCurrentMonth}
-                  totalTransactions={incomeSummary.totalTransactions}
-                  highestTypeLabel={incomeSummary.highestTypeLabel}
-                  highestTypeAmount={incomeSummary.highestTypeAmount}
-                  averageMonthly={incomeSummary.averageMonthly}
+                  totalCurrentMonth={data.incomeSummary.totalCurrentMonth}
+                  totalTransactions={data.incomeSummary.totalTransactions}
+                  highestTypeLabel={data.incomeSummary.highestType?.label ?? "No income this month"}
+                  highestTypeAmount={data.incomeSummary.highestType?.amount ?? 0}
+                  averageMonthly={data.incomeSummary.averageMonthly}
                 />
                 <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
                   <ExpenseTrendChart
-                    data={incomeTrend}
+                    data={withFormattedDate(data.incomeSummary.trend)}
                     title="Income trend"
                     gradientId="incomeGradient"
                   />
-                  <IncomeBreakdownChart data={incomeBreakdown} customTypes={customIncomeTypes} />
+                  <IncomeBreakdownChart data={data.incomeSummary.breakdown} />
                 </div>
                 <ProfitOverviewCards
-                  monthlyIncome={monthlyIncome}
-                  monthlyExpense={monthlyExpense}
-                  monthlyProfit={monthlyProfit}
-                  totalProfit={totalProfit}
+                  monthlyIncome={data.profit.monthlyIncome}
+                  monthlyExpense={data.profit.monthlyExpense}
+                  monthlyProfit={data.profit.monthlyProfit}
+                  totalProfit={data.profit.totalProfit}
                 />
-                <ProfitDistributionCard monthlyProfit={monthlyProfit} />
+                <ProfitDistributionCard
+                  monthlyProfit={data.profit.monthlyProfit}
+                  distribution={data.profit.distribution}
+                />
                 <IncomeTypeManager
-                  customTypes={customIncomeTypes}
+                  types={data.incomeTypes}
                   onAdd={handleAddIncomeType}
                   onRemove={handleRemoveIncomeType}
                 />
-                <IncomeList incomes={incomes} customTypes={customIncomeTypes} />
+                <IncomeList incomes={data.incomes.data} types={data.incomeTypes} />
+                <ListLimitNote shown={data.incomes.data.length} total={data.incomes.total} what="income entries" />
               </div>
             )}
 
-            {activeNav === 'expenses' && (
+            {data && activeNav === 'expenses' && (
               <div className="space-y-5">
                 <SummaryCards
-                  totalCurrentMonth={summary.totalCurrentMonth}
-                  totalTransactions={summary.totalTransactions}
-                  highestCategory={summary.highestCategory}
-                  highestCategoryAmount={summary.highestCategoryAmount}
-                  averageMonthly={summary.averageMonthly}
+                  totalCurrentMonth={data.expenseSummary.totalCurrentMonth}
+                  totalTransactions={data.expenseSummary.totalTransactions}
+                  highestType={data.expenseSummary.highestType}
+                  averageMonthly={data.expenseSummary.averageMonthly}
                 />
 
                 <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-                  <ExpenseTrendChart data={trendData} />
-                  <CategoryBreakdownChart data={categoryData} />
+                  <ExpenseTrendChart data={withFormattedDate(data.expenseSummary.trend)} />
+                  <CategoryBreakdownChart data={data.expenseSummary.breakdown} />
                 </div>
 
-                <ExpenseList expenses={recentExpenses} />
+                <ExpenseList expenses={data.expenses.data} types={data.expenseTypes} />
+                <ListLimitNote shown={data.expenses.data.length} total={data.expenses.total} what="expenses" />
               </div>
             )}
 
-            {activeNav === 'rental' && (
+            {data && activeNav === 'rental' && (
               <RentalDashboard 
-                key={refreshKey}
-                summary={rentalSummary}
-                flats={flatsWithRent}
-                rentPayments={rentPayments}
+                summary={data.rentalSummary}
+                flats={data.flats}
+                rentPayments={data.rentPayments}
+                paymentMethods={paymentMethods}
+                flatTypes={flatTypes}
                 onRecordPayment={handleRecordPayment}
                 onEditFlat={handleEditFlat}
               />
             )}
 
-            {activeNav === 'settings' && (
+            {data && activeNav === 'settings' && (
               <SettingsPage
-                buildingId={selectedBuilding.id}
-                buildingName={selectedBuilding.displayName}
-                flats={flats}
-                customIncomeTypes={customIncomeTypes}
+                flats={data.flats}
+                flatTypes={flatTypes}
+                expenseTypes={data.expenseTypes}
+                incomeTypes={data.incomeTypes}
+                onAddExpenseType={handleAddExpenseType}
+                onRemoveExpenseType={handleRemoveExpenseType}
                 onAddIncomeType={handleAddIncomeType}
                 onRemoveIncomeType={handleRemoveIncomeType}
                 onAddFlat={handleAddFlat}
@@ -381,18 +552,35 @@ export default function App() {
         </main>
       </div>
 
-      {/* Add Expense Modal */}
-      <AddExpenseModal
-        open={isAddModalOpen}
-        onOpenChange={setIsAddModalOpen}
-        onSubmit={handleAddExpense}
-      />
-      <AddIncomeModal
-        open={isAddIncomeOpen}
-        onOpenChange={setIsAddIncomeOpen}
-        customTypes={customIncomeTypes}
-        onSubmit={handleAddIncome}
-      />
+      {data && (
+        <>
+          {/* Add Expense Modal */}
+          <AddExpenseModal
+            open={isAddModalOpen}
+            onOpenChange={setIsAddModalOpen}
+            types={data.expenseTypes}
+            paymentMethods={paymentMethods}
+            onSubmit={handleAddExpense}
+          />
+          <AddIncomeModal
+            open={isAddIncomeOpen}
+            onOpenChange={setIsAddIncomeOpen}
+            types={data.incomeTypes}
+            paymentMethods={paymentMethods}
+            onSubmit={handleAddIncome}
+          />
+        </>
+      )}
     </div>
+  )
+}
+
+/** Says so when the list shows only the latest entries. Totals above always cover everything. */
+function ListLimitNote({ shown, total, what }: { shown: number; total: number; what: string }) {
+  if (total <= shown) return null
+  return (
+    <p className="text-xs text-muted-foreground text-center">
+      Showing the latest {shown} of {total} {what}. Totals and charts include all of them.
+    </p>
   )
 }

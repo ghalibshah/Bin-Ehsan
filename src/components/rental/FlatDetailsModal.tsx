@@ -7,7 +7,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
-import { FlatWithRent, RentPayment, RENT_STATUS_CONFIG, FLAT_TYPES } from "@/types/rental"
+import { Flat, RentPayment, RENT_STATUS_CONFIG } from "@/types/rental"
 import { formatCurrency, formatDate } from "@/lib/utils"
 import { 
   User, 
@@ -23,7 +23,7 @@ import {
 interface FlatDetailsModalProps {
   open: boolean
   onOpenChange: (open: boolean) => void
-  flat: FlatWithRent
+  flat: Flat
   rentHistory: RentPayment[]
   onRecordPayment: () => void
   onEditFlat: () => void
@@ -37,7 +37,8 @@ export function FlatDetailsModal({
   onRecordPayment,
   onEditFlat
 }: FlatDetailsModalProps) {
-  const flatTypeLabel = FLAT_TYPES.find(t => t.id === flat.type)?.label || flat.type
+  const flatTypeLabel = flat.flatType.label
+  const currentStatus = flat.currentMonthStatus ? RENT_STATUS_CONFIG[flat.currentMonthStatus] : null
   
   // Sort rent history by month (newest first)
   const sortedHistory = [...rentHistory].sort((a, b) => b.month.localeCompare(a.month))
@@ -114,15 +115,19 @@ export function FlatDetailsModal({
             <div className="flex items-center justify-between">
               <div>
                 <p className="text-xs text-muted-foreground mb-1">Current Month Status</p>
-                <span 
-                  className="inline-flex items-center px-2.5 py-1 rounded-full text-sm font-medium"
-                  style={{ 
-                    backgroundColor: RENT_STATUS_CONFIG[flat.currentMonthStatus].bgColor, 
-                    color: RENT_STATUS_CONFIG[flat.currentMonthStatus].color 
-                  }}
-                >
-                  {RENT_STATUS_CONFIG[flat.currentMonthStatus].label}
-                </span>
+                {currentStatus ? (
+                  <span 
+                    className="inline-flex items-center px-2.5 py-1 rounded-full text-sm font-medium"
+                    style={{ 
+                      backgroundColor: currentStatus.bgColor, 
+                      color: currentStatus.color 
+                    }}
+                  >
+                    {currentStatus.label}
+                  </span>
+                ) : (
+                  <span className="text-sm text-muted-foreground italic">Vacant</span>
+                )}
               </div>
               <Button size="sm" onClick={onRecordPayment} className="h-9">
                 <Plus className="h-4 w-4 mr-1.5" />

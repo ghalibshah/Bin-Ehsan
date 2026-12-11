@@ -2,7 +2,7 @@
 
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { formatCurrency } from "@/lib/utils"
-import { CustomIncomeType, resolveIncomeType } from "@/types/income"
+import type { TypeTotal } from "@/types/common"
 import {
   BarChart,
   Bar,
@@ -14,27 +14,13 @@ import {
   Cell,
 } from "recharts"
 
-interface IncomeTypeTotal {
-  typeId: string
-  label: string
-  amount: number
-}
-
 interface IncomeBreakdownChartProps {
-  data: IncomeTypeTotal[]
-  customTypes: CustomIncomeType[]
+  /** This month's income totals by type, largest first. */
+  data: TypeTotal[]
 }
 
-export function IncomeBreakdownChart({ data, customTypes }: IncomeBreakdownChartProps) {
-  const chartData = data.map((item) => {
-    const info = resolveIncomeType(item.typeId, customTypes, item.label)
-    return {
-      ...item,
-      name: info.label,
-      icon: info.icon,
-      color: info.color,
-    }
-  })
+export function IncomeBreakdownChart({ data }: IncomeBreakdownChartProps) {
+  const chartData = data.map((item) => ({ ...item, name: item.label }))
 
   return (
     <Card className="col-span-full lg:col-span-1">

@@ -2,7 +2,7 @@
 
 import { Card, CardContent } from "@/components/ui/card"
 import { formatCurrency } from "@/lib/utils"
-import { getCategoryInfo, ExpenseCategory } from "@/types/expense"
+import type { TypeTotal } from "@/types/common"
 import { 
   Wallet, 
   Receipt, 
@@ -13,20 +13,17 @@ import {
 interface SummaryCardsProps {
   totalCurrentMonth: number
   totalTransactions: number
-  highestCategory: ExpenseCategory
-  highestCategoryAmount: number
+  /** The type with the highest total this month, or null when there are no expenses yet. */
+  highestType: TypeTotal | null
   averageMonthly: number
 }
 
 export function SummaryCards({
   totalCurrentMonth,
   totalTransactions,
-  highestCategory,
-  highestCategoryAmount,
+  highestType,
   averageMonthly,
 }: SummaryCardsProps) {
-  const categoryInfo = getCategoryInfo(highestCategory)
-
   const cards = [
     {
       title: "Total Expenses",
@@ -46,12 +43,12 @@ export function SummaryCards({
     },
     {
       title: "Highest Category",
-      subtitle: categoryInfo.label,
-      value: formatCurrency(highestCategoryAmount),
+      subtitle: highestType?.label ?? "No expenses this month",
+      value: formatCurrency(highestType?.amount ?? 0),
       icon: TrendingUp,
       iconBg: "bg-[hsl(36,36%,94%)]",
       iconColor: "text-[hsl(32,36%,34%)]",
-      badge: categoryInfo.icon,
+      badge: highestType?.icon,
     },
     {
       title: "Monthly Average",
@@ -65,7 +62,7 @@ export function SummaryCards({
 
   return (
     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 lg:gap-4">
-      {cards.map((card, index) => (
+      {cards.map((card) => (
         <Card 
           key={card.title} 
           className="relative overflow-hidden"
@@ -94,5 +91,3 @@ export function SummaryCards({
     </div>
   )
 }
-
-

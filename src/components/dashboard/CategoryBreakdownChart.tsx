@@ -2,7 +2,7 @@
 
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { formatCurrency } from "@/lib/utils"
-import { getCategoryInfo, ExpenseCategory } from "@/types/expense"
+import type { TypeTotal } from "@/types/common"
 import {
   BarChart,
   Bar,
@@ -14,25 +14,13 @@ import {
   Cell,
 } from "recharts"
 
-interface CategoryData {
-  category: ExpenseCategory
-  amount: number
-}
-
 interface CategoryBreakdownChartProps {
-  data: CategoryData[]
+  /** This month's expense totals by type, largest first. */
+  data: TypeTotal[]
 }
 
 export function CategoryBreakdownChart({ data }: CategoryBreakdownChartProps) {
-  const chartData = data.map(item => {
-    const info = getCategoryInfo(item.category)
-    return {
-      ...item,
-      name: info.label,
-      icon: info.icon,
-      color: info.color,
-    }
-  })
+  const chartData = data.map((item) => ({ ...item, name: item.label }))
 
   return (
     <Card className="col-span-full lg:col-span-1">
@@ -46,6 +34,12 @@ export function CategoryBreakdownChart({ data }: CategoryBreakdownChartProps) {
         </CardTitle>
       </CardHeader>
       <CardContent className="pt-0 px-4 pb-4">
+        {chartData.length === 0 ? (
+          <div className="h-[220px] flex items-center justify-center text-sm text-muted-foreground">
+            No expenses recorded this month
+          </div>
+        ) : (
+        <>
         <div className="h-[220px] w-full">
           <ResponsiveContainer width="100%" height="100%">
             <BarChart
@@ -98,8 +92,8 @@ export function CategoryBreakdownChart({ data }: CategoryBreakdownChartProps) {
                 radius={[0, 4, 4, 0]}
                 maxBarSize={24}
               >
-                {chartData.map((entry, index) => (
-                  <Cell key={`cell-${index}`} fill={entry.color} />
+                {chartData.map((entry) => (
+                  <Cell key={entry.typeId} fill={entry.color} />
                 ))}
               </Bar>
             </BarChart>
@@ -110,7 +104,7 @@ export function CategoryBreakdownChart({ data }: CategoryBreakdownChartProps) {
         <div className="mt-3 flex flex-wrap gap-x-3 gap-y-1">
           {chartData.slice(0, 4).map((item) => (
             <div
-              key={item.category}
+              key={item.typeId}
               className="flex items-center gap-1 text-[10px] text-muted-foreground"
             >
               <span
@@ -122,6 +116,8 @@ export function CategoryBreakdownChart({ data }: CategoryBreakdownChartProps) {
             </div>
           ))}
         </div>
+        </>
+        )}
       </CardContent>
     </Card>
   )

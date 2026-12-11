@@ -3,12 +3,20 @@
 import { useState } from "react"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
-import { FlatWithRent, RentPayment, RENT_STATUS_CONFIG, RentStatus } from "@/types/rental"
+import type { PaymentMethod } from "@/types/common"
+import {
+  Flat,
+  FlatInput,
+  FlatType,
+  RentPayment,
+  RentPaymentInput,
+  RentalSummary,
+  RENT_STATUS_CONFIG,
+} from "@/types/rental"
 import { formatCurrency } from "@/lib/utils"
 import { RecordRentModal } from "./RecordRentModal"
 import { FlatDetailsModal } from "./FlatDetailsModal"
 import { EditFlatModal } from "./EditFlatModal"
-import { Flat } from "@/types/rental"
 import { 
   Home, 
   TrendingUp, 
@@ -16,49 +24,36 @@ import {
   AlertCircle, 
   Users, 
   Clock,
-  Plus,
   CreditCard
 } from "lucide-react"
 
-interface RentalSummary {
-  totalFlats: number
-  occupiedFlats: number
-  vacantFlats: number
-  paidCount: number
-  pendingCount: number
-  overdueCount: number
-  partialCount: number
-  expectedRent: number
-  collectedRent: number
-  totalDue: number
-  collectionRate: number
-}
-
 interface RentalDashboardProps {
   summary: RentalSummary
-  flats: FlatWithRent[]
+  /** Current flats with this month's rent status (from the backend). */
+  flats: Flat[]
   rentPayments: RentPayment[]
-  onRecordPayment: (data: { 
-    flatId: string
-    amount: number
-    status: RentStatus
-    month: string
-    notes?: string 
-  }) => Promise<void>
-  onEditFlat: (flatId: string, data: Partial<Flat>) => Promise<void>
+  paymentMethods: PaymentMethod[]
+  flatTypes: FlatType[]
+  onRecordPayment: (flatId: string, month: string, input: RentPaymentInput) => Promise<void>
+  onEditFlat: (flatId: string, data: FlatInput) => Promise<void>
 }
 
 export function RentalDashboard({ 
   summary, 
   flats, 
   rentPayments,
+  paymentMethods,
+  flatTypes,
   onRecordPayment,
   onEditFlat
 }: RentalDashboardProps) {
-  const [selectedFlat, setSelectedFlat] = useState<FlatWithRent | null>(null)
+  // Only the id is kept, so the open flat always shows the latest data.
+  const [selectedFlatId, setSelectedFlatId] = useState<string | null>(null)
   const [showRecordModal, setShowRecordModal] = useState(false)
   const [showDetailsModal, setShowDetailsModal] = useState(false)
   const [showEditModal, setShowEditModal] = useState(false)
+
+  const selectedFlat = flats.find((flat) => flat.id === selectedFlatId) ?? null
 
   const summaryCards = [
     {
@@ -95,14 +90,14 @@ export function RentalDashboard({
     },
   ]
 
-  const handleFlatClick = (flat: FlatWithRent) => {
-    setSelectedFlat(flat)
+  const handleFlatClick = (flat: Flat) => {
+    setSelectedFlatId(flat.id)
     setShowDetailsModal(true)
   }
 
-  const handleRecordPaymentClick = (flat: FlatWithRent, e: React.MouseEvent) => {
+  const handleRecordPaymentClick = (flat: Flat, e: React.MouseEvent) => {
     e.stopPropagation()
-    setSelectedFlat(flat)
+    setSelectedFlatId(flat.id)
     setShowRecordModal(true)
   }
 
@@ -160,25 +155,35 @@ export function RentalDashboard({
           </CardTitle>
         </CardHeader>
         <CardContent className="px-4 pb-4">
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-            {flats.map((flat) => (
-              <FlatCard 
-                key={flat.id} 
-                flat={flat} 
-                onClick={() => handleFlatClick(flat)}
-                onRecordPayment={(e) => handleRecordPaymentClick(flat, e)}
-              />
-            ))}
-          </div>
+          {flats.length === 0 ? (
+            <div className="text-center py-10 text-muted-foreground">
+              <Home className="h-8 w-8 mx-auto mb-2 opacity-50" />
+              <p className="text-sm font-medium text-foreground">No flats yet</p>
+              <p className="text-xs mt-1">Add this building&apos;s flats in Settings to start recording rent.</p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+              {flats.map((flat) => (
+                <FlatCard 
+                  key={flat.id} 
+                  flat={flat} 
+                  onClick={() => handleFlatClick(flat)}
+                  onRecordPayment={(e) => handleRecordPaymentClick(flat, e)}
+                />
+              ))}
+            </div>
+          )}
         </CardContent>
       </Card>
 
-      {/* Record Rent Modal */}
+      {/* Record Rent Modal (keyed so each flat starts with its own rent) */}
       {selectedFlat && (
         <RecordRentModal
+          key={selectedFlat.id}
           open={showRecordModal}
           onOpenChange={setShowRecordModal}
           flat={selectedFlat}
+          paymentMethods={paymentMethods}
           onSubmit={onRecordPayment}
         />
       )}
@@ -201,6 +206,7 @@ export function RentalDashboard({
           open={showEditModal}
           onOpenChange={setShowEditModal}
           flat={selectedFlat}
+          flatTypes={flatTypes}
           onSubmit={onEditFlat}
         />
       )}
@@ -209,13 +215,13 @@ export function RentalDashboard({
 }
 
 interface FlatCardProps {
-  flat: FlatWithRent
+  flat: Flat
   onClick: () => void
   onRecordPayment: (e: React.MouseEvent) => void
 }
 
 function FlatCard({ flat, onClick, onRecordPayment }: FlatCardProps) {
-  const statusConfig = RENT_STATUS_CONFIG[flat.currentMonthStatus]
+  const statusConfig = flat.currentMonthStatus ? RENT_STATUS_CONFIG[flat.currentMonthStatus] : null
   
   return (
     <div 
@@ -229,10 +235,10 @@ function FlatCard({ flat, onClick, onRecordPayment }: FlatCardProps) {
           </div>
           <div>
             <p className="text-sm font-medium text-foreground">Flat {flat.flatNumber}</p>
-            <p className="text-[10px] text-muted-foreground">Floor {flat.floor} • {flat.type}</p>
+            <p className="text-[10px] text-muted-foreground">Floor {flat.floor} • {flat.flatType.label}</p>
           </div>
         </div>
-        {flat.isOccupied && (
+        {flat.isOccupied && statusConfig && (
           <span 
             className="px-2 py-0.5 rounded-full text-[10px] font-medium"
             style={{ 

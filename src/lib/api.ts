@@ -1,308 +1,201 @@
 /**
- * API Placeholder Functions
- * 
- * These functions are placeholders for future Supabase integration.
- * Currently, they simulate API calls with mock data.
- * 
- * Structure for each building's data:
- * - bin-ehsan-1: /buildings/bin-ehsan-1/
- * - bin-ehsan-2: /buildings/bin-ehsan-2/
- * - bin-ehsan-3: /buildings/bin-ehsan-3/
- * 
- * Each building has:
- * - expenses: Expense records
- * - incomes: Income records
- * - custom_income_types: Building-specific income types
- * - flats: Flat/unit information
- * - rent_payments: Rent payment history
- * - settings: Building-specific settings
+ * Typed client for the /api routes. This is the only place the frontend
+ * talks to the backend; every list, type and total shown in the app comes
+ * through these functions.
  */
 
-import { Expense, ExpenseFormData, ExpenseCategory } from '@/types/expense'
-import { Income, IncomeFormData } from '@/types/income'
-import { Flat, RentPayment, RentStatus } from '@/types/rental'
+import type {
+  Building,
+  DistributionRuleInput,
+  Lookups,
+  ProfitDistribution,
+  ProfitOverview,
+} from "@/types/building"
+import type { EntrySummary, EntryType, EntryTypeInput, ListQuery, Page } from "@/types/common"
+import type { Expense, ExpenseInput, ExpenseType } from "@/types/expense"
+import type { Income, IncomeInput, IncomeType } from "@/types/income"
+import type { Flat, FlatInput, RentPayment, RentPaymentInput, RentalSummary } from "@/types/rental"
 
-// Simulate network delay
-const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
-
-// ============================================
-// EXPENSE API FUNCTIONS
-// ============================================
-
-/**
- * Fetch all expenses for a building
- * TODO: Replace with Supabase query
- * 
- * Future implementation:
- * const { data, error } = await supabase
- *   .from('expenses')
- *   .select('*')
- *   .eq('building_id', buildingId)
- *   .order('date', { ascending: false })
- */
-export async function fetchBuildingExpenses(buildingId: string): Promise<Expense[]> {
-  await delay(500)
-  throw new Error('Not implemented - using mock data')
-}
-
-/**
- * Create a new expense
- * TODO: Replace with Supabase insert
- */
-export async function createExpense(data: ExpenseFormData): Promise<Expense> {
-  await delay(800)
-  
-  const newExpense: Expense = {
-    id: `exp-${Date.now()}`,
-    amount: parseFloat(data.amount),
-    category: data.category,
-    date: data.date,
-    paymentMethod: data.paymentMethod,
-    notes: data.notes || undefined,
-    createdAt: new Date().toISOString(),
+export class ApiError extends Error {
+  constructor(
+    public readonly status: number,
+    public readonly code: string,
+    message: string,
+    public readonly details?: unknown
+  ) {
+    super(message)
+    this.name = "ApiError"
   }
-  
-  console.log('Created expense:', newExpense)
-  return newExpense
 }
 
-/**
- * Update an existing expense
- * TODO: Replace with Supabase update
- */
-export async function updateExpense(buildingId: string, expenseId: string, data: Partial<ExpenseFormData>): Promise<Expense> {
-  await delay(500)
-  throw new Error('Not implemented')
+/** A message that is safe to show to the user for any thrown value. */
+export function errorMessage(error: unknown): string {
+  if (error instanceof ApiError) return error.message
+  return "Something went wrong. Please try again."
 }
 
-/**
- * Delete an expense
- * TODO: Replace with Supabase delete
- */
-export async function deleteExpense(buildingId: string, expenseId: string): Promise<void> {
-  await delay(500)
-  console.log('Deleted expense:', expenseId)
-}
+type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE"
 
-// ============================================
-// INCOME API FUNCTIONS
-// ============================================
-
-/**
- * Create a new income entry.
- * TODO: Replace with a database insert.
- */
-export async function createIncome(data: IncomeFormData): Promise<Income> {
-  await delay(800)
-
-  const income: Income = {
-    id: `inc-${Date.now()}`,
-    amount: parseFloat(data.amount),
-    typeId: data.typeId,
-    typeLabel: data.typeLabel,
-    date: data.date,
-    paymentMethod: data.paymentMethod,
-    notes: data.notes || undefined,
-    createdAt: new Date().toISOString(),
+async function request<T>(method: Method, path: string, body?: unknown): Promise<T> {
+  let response: Response
+  try {
+    response = await fetch(`/api${path}`, {
+      method,
+      headers: body !== undefined ? { "Content-Type": "application/json" } : undefined,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      cache: "no-store",
+      credentials: "same-origin",
+    })
+  } catch {
+    throw new ApiError(0, "NETWORK", "Could not reach the server. Check your connection and try again.")
   }
 
-  console.log('Created income:', income)
-  return income
-}
-
-// ============================================
-// FLAT / RENTAL API FUNCTIONS
-// ============================================
-
-/**
- * Fetch all flats for a building
- * TODO: Replace with Supabase query
- * 
- * Future implementation:
- * const { data, error } = await supabase
- *   .from('flats')
- *   .select('*')
- *   .eq('building_id', buildingId)
- *   .order('flat_number')
- */
-export async function fetchBuildingFlats(buildingId: string): Promise<Flat[]> {
-  await delay(500)
-  throw new Error('Not implemented - using mock data')
-}
-
-/**
- * Create a new flat
- * TODO: Replace with Supabase insert
- */
-export async function createFlat(buildingId: string, data: Omit<Flat, 'id'>): Promise<Flat> {
-  await delay(500)
-  
-  const newFlat: Flat = {
-    ...data,
-    id: `${buildingId}-flat-${Date.now()}`,
+  if (response.status === 401) {
+    // The session ended: go back to the login page.
+    if (typeof window !== "undefined") window.location.assign("/login")
+    throw new ApiError(401, "UNAUTHENTICATED", "Your session has ended. Please sign in again.")
   }
-  
-  console.log('Created flat:', newFlat)
-  return newFlat
-}
 
-/**
- * Update a flat
- * TODO: Replace with Supabase update
- */
-export async function updateFlat(buildingId: string, flatId: string, data: Partial<Flat>): Promise<Flat> {
-  await delay(500)
-  throw new Error('Not implemented')
-}
+  if (response.status === 204) return undefined as T
 
-/**
- * Delete a flat
- * TODO: Replace with Supabase delete
- */
-export async function deleteFlat(buildingId: string, flatId: string): Promise<void> {
-  await delay(500)
-  console.log('Deleted flat:', flatId)
-}
-
-// ============================================
-// RENT PAYMENT API FUNCTIONS
-// ============================================
-
-/**
- * Fetch rent payments for a building
- * TODO: Replace with Supabase query
- */
-export async function fetchRentPayments(buildingId: string): Promise<RentPayment[]> {
-  await delay(500)
-  throw new Error('Not implemented - using mock data')
-}
-
-/**
- * Record a rent payment
- * TODO: Replace with Supabase insert/update
- */
-export async function recordRentPayment(
-  buildingId: string, 
-  flatId: string, 
-  data: { amount: number; month: string; status: RentStatus; notes?: string }
-): Promise<RentPayment> {
-  await delay(500)
-  
-  const payment: RentPayment = {
-    id: `${flatId}-rent-${data.month}`,
-    flatId,
-    amount: data.amount,
-    month: data.month,
-    paidDate: data.status === 'paid' ? new Date().toISOString().split('T')[0] : null,
-    status: data.status,
-    notes: data.notes,
+  let payload: unknown = null
+  try {
+    payload = await response.json()
+  } catch {
+    // Not JSON (for example a proxy error page). Handled below.
   }
-  
-  console.log('Recorded rent payment:', payment)
-  return payment
+
+  if (!response.ok) {
+    const error = (payload as { error?: { code?: string; message?: string; details?: unknown } } | null)?.error
+    throw new ApiError(
+      response.status,
+      error?.code ?? "UNKNOWN",
+      error?.message ?? "Something went wrong. Please try again.",
+      error?.details
+    )
+  }
+
+  return payload as T
 }
 
-// ============================================
-// SETTINGS API FUNCTIONS
-// ============================================
-
-/**
- * Fetch building settings
- * TODO: Replace with Supabase query
- */
-export async function fetchBuildingSettings(buildingId: string): Promise<{
-  expenseCategories: ExpenseCategory[]
-  customExpenseTypes: string[]
-}> {
-  await delay(300)
-  throw new Error('Not implemented - using mock data')
+function queryString(query?: ListQuery | Record<string, string | number | undefined>): string {
+  const params = new URLSearchParams()
+  Object.entries(query ?? {}).forEach(([key, value]) => {
+    if (value !== undefined && value !== "") params.set(key, String(value))
+  })
+  const text = params.toString()
+  return text ? `?${text}` : ""
 }
 
-/**
- * Update building settings
- * TODO: Replace with Supabase update
- */
-export async function updateBuildingSettings(
-  buildingId: string, 
-  data: { customExpenseTypes?: string[] }
-): Promise<void> {
-  await delay(500)
-  console.log('Updated settings for building:', buildingId, data)
-}
+// ---------------------------------------------------------------------------
+// Buildings and lookups
+// ---------------------------------------------------------------------------
 
-// ============================================
-// SUPABASE INITIALIZATION (Future)
-// ============================================
+export const fetchBuildings = () => request<Building[]>("GET", "/buildings")
+
+export const fetchLookups = () => request<Lookups>("GET", "/lookups")
+
+// ---------------------------------------------------------------------------
+// Expense types and income types
+// ---------------------------------------------------------------------------
+
+export const fetchExpenseTypes = (buildingId: string) =>
+  request<ExpenseType[]>("GET", `/buildings/${buildingId}/expense-types`)
+
+export const createExpenseType = (buildingId: string, input: EntryTypeInput) =>
+  request<ExpenseType>("POST", `/buildings/${buildingId}/expense-types`, input)
+
+export const updateExpenseType = (typeId: string, input: Partial<EntryTypeInput> & { sortOrder?: number }) =>
+  request<ExpenseType>("PATCH", `/expense-types/${typeId}`, input)
+
+export const deleteExpenseType = (typeId: string) => request<void>("DELETE", `/expense-types/${typeId}`)
+
+export const fetchIncomeTypes = (buildingId: string) =>
+  request<IncomeType[]>("GET", `/buildings/${buildingId}/income-types`)
+
+export const createIncomeType = (buildingId: string, input: EntryTypeInput) =>
+  request<IncomeType>("POST", `/buildings/${buildingId}/income-types`, input)
+
+export const updateIncomeType = (typeId: string, input: Partial<EntryTypeInput> & { sortOrder?: number }) =>
+  request<EntryType>("PATCH", `/income-types/${typeId}`, input)
+
+export const deleteIncomeType = (typeId: string) => request<void>("DELETE", `/income-types/${typeId}`)
+
+// ---------------------------------------------------------------------------
+// Expenses
+// ---------------------------------------------------------------------------
+
+export const fetchExpenses = (buildingId: string, query?: ListQuery) =>
+  request<Page<Expense>>("GET", `/buildings/${buildingId}/expenses${queryString(query)}`)
+
+export const fetchExpenseSummary = (buildingId: string) =>
+  request<EntrySummary>("GET", `/buildings/${buildingId}/expenses/summary`)
+
+export const createExpense = (buildingId: string, input: ExpenseInput) =>
+  request<Expense>("POST", `/buildings/${buildingId}/expenses`, input)
+
+export const updateExpense = (expenseId: string, input: Partial<ExpenseInput>) =>
+  request<Expense>("PATCH", `/expenses/${expenseId}`, input)
+
+export const deleteExpense = (expenseId: string) => request<void>("DELETE", `/expenses/${expenseId}`)
+
+// ---------------------------------------------------------------------------
+// Incomes
+// ---------------------------------------------------------------------------
+
+export const fetchIncomes = (buildingId: string, query?: ListQuery) =>
+  request<Page<Income>>("GET", `/buildings/${buildingId}/incomes${queryString(query)}`)
+
+export const fetchIncomeSummary = (buildingId: string) =>
+  request<EntrySummary>("GET", `/buildings/${buildingId}/incomes/summary`)
+
+export const createIncome = (buildingId: string, input: IncomeInput) =>
+  request<Income>("POST", `/buildings/${buildingId}/incomes`, input)
+
+export const updateIncome = (incomeId: string, input: Partial<IncomeInput>) =>
+  request<Income>("PATCH", `/incomes/${incomeId}`, input)
+
+export const deleteIncome = (incomeId: string) => request<void>("DELETE", `/incomes/${incomeId}`)
+
+// ---------------------------------------------------------------------------
+// Flats and rent
+// ---------------------------------------------------------------------------
+
+export const fetchFlats = (buildingId: string) => request<Flat[]>("GET", `/buildings/${buildingId}/flats`)
+
+export const createFlat = (buildingId: string, input: FlatInput) =>
+  request<Flat>("POST", `/buildings/${buildingId}/flats`, input)
+
+export const updateFlat = (flatId: string, input: Partial<FlatInput>) =>
+  request<Flat>("PATCH", `/flats/${flatId}`, input)
+
+/** Archives the flat. Its rent history is kept. */
+export const deleteFlat = (flatId: string) => request<void>("DELETE", `/flats/${flatId}`)
+
+export const fetchRentPayments = (
+  buildingId: string,
+  query?: { flatId?: string; from?: string; to?: string }
+) => request<RentPayment[]>("GET", `/buildings/${buildingId}/rent-payments${queryString(query)}`)
 
 /**
- * Future Supabase client initialization
- * 
- * import { createClient } from '@supabase/supabase-js'
- * 
- * const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!
- * const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
- * 
- * export const supabase = createClient(supabaseUrl, supabaseAnonKey)
- * 
- * Database Tables Structure:
- * 
- * buildings:
- *   - id (uuid, primary key)
- *   - name (text)
- *   - address (text)
- *   - created_at (timestamp)
- * 
- * expenses:
- *   - id (uuid, primary key)
- *   - building_id (uuid, foreign key)
- *   - amount (numeric)
- *   - category (text)
- *   - date (date)
- *   - payment_method (text)
- *   - notes (text, nullable)
- *   - created_at (timestamp)
- *
- * incomes:
- *   - id (uuid, primary key)
- *   - building_id (uuid, foreign key)
- *   - amount (numeric)
- *   - type_id (text)
- *   - type_label (text)
- *   - date (date)
- *   - payment_method (text)
- *   - notes (text, nullable)
- *   - created_at (timestamp)
- *
- * custom_income_types:
- *   - id (text, primary key)
- *   - building_id (uuid, foreign key)
- *   - label (text)
- *   - created_at (timestamp)
- * 
- * flats:
- *   - id (uuid, primary key)
- *   - building_id (uuid, foreign key)
- *   - flat_number (text)
- *   - floor (integer)
- *   - type (text)
- *   - monthly_rent (numeric)
- *   - tenant_name (text, nullable)
- *   - tenant_phone (text, nullable)
- *   - is_occupied (boolean)
- *   - created_at (timestamp)
- * 
- * rent_payments:
- *   - id (uuid, primary key)
- *   - flat_id (uuid, foreign key)
- *   - amount (numeric)
- *   - month (text)
- *   - paid_date (date, nullable)
- *   - status (text)
- *   - notes (text, nullable)
- *   - created_at (timestamp)
- * 
- * building_settings:
- *   - building_id (uuid, primary key, foreign key)
- *   - custom_expense_types (jsonb)
- *   - updated_at (timestamp)
+ * Creates or updates one flat's rent for one month (YYYY-MM).
+ * The matching Rental income entry is kept in sync by the backend.
  */
+export const recordRentPayment = (flatId: string, month: string, input: RentPaymentInput) =>
+  request<RentPayment>("PUT", `/flats/${flatId}/rent-payments/${month}`, input)
+
+export const fetchRentalSummary = (buildingId: string) =>
+  request<RentalSummary>("GET", `/buildings/${buildingId}/rentals/summary`)
+
+// ---------------------------------------------------------------------------
+// Profit
+// ---------------------------------------------------------------------------
+
+export const fetchProfit = (buildingId: string) => request<ProfitOverview>("GET", `/buildings/${buildingId}/profit`)
+
+export const fetchProfitDistribution = (buildingId: string) =>
+  request<ProfitDistribution>("GET", `/buildings/${buildingId}/profit-distribution`)
+
+/** Percentages must total 100. An empty list restores the default split. */
+export const updateProfitDistribution = (buildingId: string, rules: DistributionRuleInput[]) =>
+  request<ProfitDistribution>("PUT", `/buildings/${buildingId}/profit-distribution`, { rules })

@@ -11,7 +11,8 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { formatCurrency, formatDate } from "@/lib/utils"
-import { Expense, getCategoryInfo, EXPENSE_CATEGORIES, ExpenseCategory } from "@/types/expense"
+import type { PaymentMethod, TypeRef } from "@/types/common"
+import type { Expense, ExpenseType } from "@/types/expense"
 import { 
   FileText, 
   Calendar, 
@@ -27,16 +28,35 @@ import {
 
 interface ExpenseListProps {
   expenses: Expense[]
+  /** Types that can currently be chosen, for the filter. */
+  types: ExpenseType[]
 }
 
 type SortField = 'date' | 'amount'
 type SortOrder = 'asc' | 'desc'
 
-export function ExpenseList({ expenses }: ExpenseListProps) {
+// Badge colours by payment method code. Unknown methods use the neutral style.
+const PAYMENT_BADGE_STYLES: Record<string, string> = {
+  cash: 'bg-primary/10 text-primary',
+  bank: 'bg-secondary text-foreground',
+  online: 'bg-[hsl(32,22%,94%)] text-[hsl(28,24%,32%)]',
+}
+
+export function ExpenseList({ expenses, types }: ExpenseListProps) {
   const [searchQuery, setSearchQuery] = useState("")
-  const [categoryFilter, setCategoryFilter] = useState<ExpenseCategory | "all">("all")
+  const [categoryFilter, setCategoryFilter] = useState<string>("all")
   const [sortField, setSortField] = useState<SortField>("date")
   const [sortOrder, setSortOrder] = useState<SortOrder>("desc")
+
+  // Filter options: current types, plus removed types that listed expenses still use.
+  const filterOptions = useMemo(() => {
+    const options = new Map<string, TypeRef>()
+    types.forEach((type) => options.set(type.id, type))
+    expenses.forEach((expense) => {
+      if (!options.has(expense.type.id)) options.set(expense.type.id, expense.type)
+    })
+    return Array.from(options.values())
+  }, [types, expenses])
 
   // Filter and sort expenses
   const filteredExpenses = useMemo(() => {
@@ -46,9 +66,8 @@ export function ExpenseList({ expenses }: ExpenseListProps) {
     if (searchQuery.trim()) {
       const query = searchQuery.toLowerCase()
       result = result.filter(expense => {
-        const categoryInfo = getCategoryInfo(expense.category)
         return (
-          categoryInfo.label.toLowerCase().includes(query) ||
+          expense.type.label.toLowerCase().includes(query) ||
           expense.notes?.toLowerCase().includes(query) ||
           expense.amount.toString().includes(query) ||
           formatDate(expense.date).toLowerCase().includes(query)
@@ -58,7 +77,7 @@ export function ExpenseList({ expenses }: ExpenseListProps) {
 
     // Category filter
     if (categoryFilter !== "all") {
-      result = result.filter(expense => expense.category === categoryFilter)
+      result = result.filter(expense => expense.type.id === categoryFilter)
     }
 
     // Sort
@@ -75,20 +94,10 @@ export function ExpenseList({ expenses }: ExpenseListProps) {
     return result
   }, [expenses, searchQuery, categoryFilter, sortField, sortOrder])
 
-  const getPaymentMethodBadge = (method: string) => {
-    const styles = {
-      cash: 'bg-primary/10 text-primary',
-      bank: 'bg-secondary text-foreground',
-      online: 'bg-[hsl(32,22%,94%)] text-[hsl(28,24%,32%)]',
-    }
-    const labels = {
-      cash: 'Cash',
-      bank: 'Bank',
-      online: 'Online',
-    }
+  const getPaymentMethodBadge = (method: PaymentMethod) => {
     return (
-      <span className={`inline-flex items-center px-2 py-0.5 rounded-md text-xs font-medium ${styles[method as keyof typeof styles]}`}>
-        {labels[method as keyof typeof labels]}
+      <span className={`inline-flex items-center px-2 py-0.5 rounded-md text-xs font-medium ${PAYMENT_BADGE_STYLES[method.code] ?? 'bg-secondary text-foreground'}`}>
+        {method.label}
       </span>
     )
   }
@@ -136,7 +145,7 @@ export function ExpenseList({ expenses }: ExpenseListProps) {
             <div className="flex items-center gap-1">
               <Select
                 value={categoryFilter}
-                onValueChange={(value) => setCategoryFilter(value as ExpenseCategory | "all")}
+                onValueChange={setCategoryFilter}
               >
                 <SelectTrigger className="w-full sm:w-[150px] h-8 text-xs">
                   <Filter className="h-3.5 w-3.5 mr-1.5 text-muted-foreground flex-shrink-0" />
@@ -144,7 +153,7 @@ export function ExpenseList({ expenses }: ExpenseListProps) {
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="all" className="text-xs">All Categories</SelectItem>
-                  {EXPENSE_CATEGORIES.map((category) => (
+                  {filterOptions.map((category) => (
                     <SelectItem key={category.id} value={category.id} className="text-xs">
                       <span className="flex items-center gap-1.5">
                         <span className="text-sm">{category.icon}</span>
@@ -276,7 +285,7 @@ export function ExpenseList({ expenses }: ExpenseListProps) {
                   </thead>
                   <tbody className="divide-y divide-border bg-background">
                     {filteredExpenses.map((expense) => {
-                      const categoryInfo = getCategoryInfo(expense.category)
+                      const categoryInfo = expense.type
                       return (
                         <tr 
                           key={expense.id} 
@@ -325,7 +334,7 @@ export function ExpenseList({ expenses }: ExpenseListProps) {
             {/* Mobile Card View - Scrollable */}
             <div className="md:hidden max-h-[500px] overflow-y-auto space-y-3 pr-1">
               {filteredExpenses.map((expense) => {
-                const categoryInfo = getCategoryInfo(expense.category)
+                const categoryInfo = expense.type
                 return (
                   <div
                     key={expense.id}
